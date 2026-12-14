@@ -117,7 +117,7 @@ def test_attempt_limit_and_preserve_observations_on_planner_failure(tmp_path):
     action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
     coordinator, _ = setup_coordinator(tmp_path, [action, action], max_attempts=1)
     result = coordinator.run(task())
-    assert result.stop_reason == "attempt_limit"
+    assert result.stop_reason == "planner_error"
     assert len(result.observations) == 2
     assert result.observations[1]["observation"]["error"] == "RuntimeError"
 

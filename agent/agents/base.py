@@ -83,12 +83,16 @@ class BaseAgent:
         calls = 0
         invalid_responses = 0
         invalid_actions = {}
+        exhausted_requests = {}
         reason, status, data = "step_limit", "partial", None
         limitations = []
         for step_number in range(self.max_steps + 1):
             if step_number == self.max_steps and calls < self.max_tool_calls:
                 break
             context_history = self.model_history(history)
+            exhausted = [name for name, count in attempts.items() if count >= self.max_attempts]
+            if exhausted:
+                context_history = [*context_history, {"observation": {"status": "attempt_limit", "message": "Лимит инструментов исчерпан: " + ", ".join(exhausted) + ". Не вызывай их повторно; используй доступные результаты и заверши работу."}}]
             if calls >= self.max_tool_calls:
                 context_history = [*context_history, {"observation": {"status": "tool_limit", "message": "Лимит вызовов инструментов исчерпан. Заверши действие finish с имеющимися результатами."}}]
             try:
@@ -155,9 +159,11 @@ class BaseAgent:
             history.append(step)
             self.log.emit("tool_call", session_id=session_id, **step)
             if isinstance(observation, dict) and observation.get("error") == "RuntimeError" and attempts.get(name, 0) >= self.max_attempts:
-                reason = "attempt_limit"
-                limitations.append(f"Исчерпан лимит вызовов инструмента {name}.")
-                break
+                exhausted_requests[name] = exhausted_requests.get(name, 0) + 1
+                if exhausted_requests[name] >= 2:
+                    reason = "attempt_limit"
+                    limitations.append(f"Исчерпан лимит вызовов инструмента {name}.")
+                    break
             if isinstance(observation, dict) and observation.get("error") == "ValidationError" and invalid_actions[signature] >= config.MAX_IDENTICAL_INVALID_ACTIONS:
                 reason = "repeated_invalid_action"
                 limitations.append("Повторяется один и тот же неверный вызов инструмента.")

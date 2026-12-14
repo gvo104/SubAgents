@@ -165,3 +165,17 @@ def test_brave_intermediate_link_resolves_original(monkeypatch):
     monkeypatch.setattr(web, "_fetch", lambda url: (200, {"Content-Type": "text/html"}, b'<a href="https://example.org/article">Article</a>'))
     result = web.search_ddgs("energy")
     assert result["data"][0]["url"] == "https://example.org/article"
+
+
+def test_researcher_can_finish_after_search_attempt_limit(tmp_path, monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(3)]
+    monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
+    monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": None, "text": "evidence"}, "limitations": []})
+    draft = {"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []}
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"), max_attempts=3)
+    researcher.chain = FakeChain([action("search", query=f"q{i}") for i in range(3)] + [action("read_page", url=u) for u in urls] + [action("search", query="extra"), {"action": "finish", "result": json.dumps(draft)}])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.stop_reason == "finish"
+    assert len(result.data["sources"]) == 3
+    assert len(result.data["facts"]) == 1
+    assert "attempt_limit" in researcher.chain.inputs[-1]["history"]
