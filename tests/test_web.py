@@ -108,7 +108,7 @@ def test_full_research_result_and_call_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
     monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": "2023", "text": "evidence"}, "limitations": []})
     researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
-    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []})}
+    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1", "source-2", "source-3"], "relation": "context"}], "unconfirmed": []})}
     researcher.chain = FakeChain([action("search", query="energy"), *(action("read_page", url=u) for u in urls), finish])
     result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
     assert result.status == "ok"
@@ -186,7 +186,7 @@ def test_truncated_source_is_warning_not_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
     monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": None, "text": "evidence"}, "limitations": ["Текст страницы сокращен."]})
     researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
-    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []})}
+    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1", "source-2", "source-3"], "relation": "context"}], "unconfirmed": []})}
     researcher.chain = FakeChain([action("search", query="energy"), *(action("read_page", url=u) for u in urls), finish])
     result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
     assert result.status == "ok"
@@ -215,3 +215,15 @@ def test_read_page_reports_http_status(monkeypatch):
     result = web.read_page("https://example.org/a")
     assert result["status"] == "error"
     assert "HTTP 403" in result["limitations"][0]
+
+
+def test_three_pages_but_only_one_cited_is_partial(tmp_path, monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(3)]
+    monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
+    monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": None, "text": "evidence"}, "limitations": []})
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
+    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []})}
+    researcher.chain = FakeChain([action("search", query="energy"), *(action("read_page", url=u) for u in urls), finish])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.status == "partial"
+    assert any("менее чем на три" in item for item in result.limitations)

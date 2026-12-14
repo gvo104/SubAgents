@@ -86,6 +86,9 @@ class WebResearcher(BaseAgent):
             limitations.append("Прочитано менее трех разных источников.")
         if not facts:
             limitations.append("Нет фактов со ссылками на прочитанные источники.")
+        cited = {source_id for fact in facts for source_id in fact.source_ids}
+        if facts and len(cited) < 3:
+            limitations.append("Факты ссылаются менее чем на три разных источника.")
         result.data = ResearchData(facts=facts, sources=list(sources.values()), unconfirmed=draft.unconfirmed, warnings=list(dict.fromkeys(warnings))).model_dump(mode="json")
         result.limitations = list(dict.fromkeys(limitations))
         if result.status == "ok" and result.limitations:
