@@ -10,6 +10,8 @@ from agent.agents.data_analyst import DataAnalyst
 from agent.agents.web_researcher import WebResearcher
 from agent.llm import create_chat_model
 from agent.models import Task
+from agent.reporting import save_report
+from agent.run_metadata import save_run_metadata
 
 
 def _format_number(value):
@@ -97,11 +99,20 @@ def main():
             raise ValueError("Цель анализа не может быть пустой.")
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:8]
         log = EventLog(config.RUNS_DIR / run_id / "events.jsonl")
+        save_run_metadata(log.path.parent, question, config.DATA_FILE)
         model = create_chat_model()
         coordinator = Coordinator(model, log, DataAnalyst(model, log), WebResearcher(model, log))
         result = coordinator.run(Task(executor="coordinator", description=question,
                                       expected_result="Аналитический отчет", inputs={"csv_path": str(config.DATA_FILE)}))
+        report_path, report_limits = save_report(result, question, log.path.parent)
+        structural_errors = [x for x in report_limits if x.startswith(("Не удалось встроить", "Исключен факт", "Результат анализа отсутствует.", "Результат веб-исследования отсутствует."))]
+        if structural_errors and result.status == "ok":
+            result.status = "partial"
+            result.limitations.extend(x for x in structural_errors if x not in result.limitations)
+            report_path, _ = save_report(result, question, log.path.parent)
+        (log.path.parent / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
         print_result(result, log.path)
+        print(f"Отчет: {report_path}")
         return 0 if result.status == "ok" else 1
     except (ValueError, OSError, EOFError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
