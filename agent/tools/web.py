@@ -1,0 +1,137 @@
+"""Поиск SandBase и чтение публичных HTML-страниц."""
+import http.client
+import ipaddress
+import json
+import os
+import socket
+import ssl
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+from urllib.request import Request, urlopen
+
+from dotenv import load_dotenv
+
+import config
+
+
+def search(query):
+    load_dotenv(config.ENV_FILE, override=False)
+    key = os.getenv("SEND_BASE_API_KEY", "").strip()
+    if not key:
+        return {"status": "error", "data": [], "limitations": ["Не задан SEND_BASE_API_KEY."]}
+    req = Request(config.SANDBASE_SEARCH_URL, data=json.dumps({"q": query, "count": config.WEB_SEARCH_RESULTS,
+                  "result_filter": ["web"], "text_decorations": False}).encode(),
+                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(req, timeout=config.WEB_TIMEOUT_SECONDS) as response:
+            raw = response.read(config.WEB_MAX_BYTES + 1)
+        if len(raw) > config.WEB_MAX_BYTES:
+            raise ValueError("Слишком большой ответ API.")
+        payload = json.loads(raw)
+        data = payload["outputs"][0]["data"]
+        if isinstance(data, str):
+            data = json.loads(data)
+        results = data.get("web", {}).get("results", [])
+        items = [{"title": r.get("title", ""), "url": r.get("url", ""),
+                  "snippet": r.get("description", "")} for r in results if isinstance(r, dict) and r.get("url")]
+        return {"status": "ok" if items else "partial", "data": items,
+                "limitations": [] if items else ["Поиск не вернул веб-страниц."]}
+    except Exception as exc:
+        return {"status": "error", "data": [], "limitations": [f"Ошибка поиска: {type(exc).__name__}."]}
+
+
+def _address(url):
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Недопустимый URL.")
+    if parsed.hostname.lower() == "localhost" or parsed.hostname.lower().endswith((".localhost", ".local")):
+        raise ValueError("Локальные адреса запрещены.")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    addresses = socket.getaddrinfo(parsed.hostname, port, type=socket.SOCK_STREAM)
+    if not addresses or any(not ipaddress.ip_address(a[4][0]).is_global for a in addresses):
+        raise ValueError("Адрес не является публичным.")
+    return parsed, port, addresses[0][4][0]
+
+
+def _fetch(url):
+    parsed, port, ip = _address(url)
+    if parsed.scheme == "https":
+        conn = http.client.HTTPSConnection(parsed.hostname, port, timeout=config.WEB_TIMEOUT_SECONDS)
+        # Подключаемся к проверенному IP и сохраняем исходное имя для TLS и Host.
+        conn._create_connection = lambda addr, timeout, source_address=None: socket.create_connection((ip, port), timeout, source_address)
+    else:
+        conn = http.client.HTTPConnection(parsed.hostname, port, timeout=config.WEB_TIMEOUT_SECONDS)
+        conn._create_connection = lambda addr, timeout, source_address=None: socket.create_connection((ip, port), timeout, source_address)
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+    try:
+        conn.request("GET", target, headers={"User-Agent": "EDAResearchBot/1.0", "Accept": "text/html", "Accept-Encoding": "identity"})
+        response = conn.getresponse()
+        status = response.status
+        headers = dict(response.getheaders())
+        body = response.read(config.WEB_MAX_BYTES + 1) if status == 200 else b""
+        return status, headers, body
+    finally:
+        conn.close()
+
+
+class _HTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.title_parts = [], []
+        self.hidden = 0
+        self.in_title = False
+        self.published = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag in {"script", "style", "noscript", "svg"}:
+            self.hidden += 1
+        if tag == "title":
+            self.in_title = True
+        if tag == "meta" and (attrs.get("property", "").lower() in {"article:published_time", "og:published_time"} or attrs.get("name", "").lower() in {"date", "datepublished", "pubdate"}):
+            self.published = self.published or attrs.get("content")
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style", "noscript", "svg"} and self.hidden:
+            self.hidden -= 1
+        if tag == "title":
+            self.in_title = False
+
+    def handle_data(self, data):
+        if self.in_title:
+            self.title_parts.append(data)
+        elif not self.hidden and data.strip():
+            self.parts.append(data.strip())
+
+
+def read_page(url):
+    try:
+        original = url
+        for _ in range(config.WEB_MAX_REDIRECTS + 1):
+            status, headers, body = _fetch(url)
+            headers = {k.lower(): v for k, v in headers.items()}
+            if status in {301, 302, 303, 307, 308}:
+                if not headers.get("location"):
+                    raise ValueError("Перенаправление без адреса.")
+                url = urljoin(url, headers["location"])
+                continue
+            if status != 200:
+                raise ValueError(f"HTTP {status}.")
+            if "text/html" not in headers.get("content-type", "").lower():
+                raise ValueError("Поддерживаются только HTML-страницы; PDF недоступен.")
+            if len(body) > config.WEB_MAX_BYTES:
+                raise ValueError("Страница превышает допустимый размер.")
+            parser = _HTML()
+            parser.feed(body.decode("utf-8", errors="replace"))
+            text = " ".join(parser.parts)
+            if not text:
+                raise ValueError("Не удалось извлечь текст страницы.")
+            return {"status": "ok", "data": {"url": url, "requested_url": original,
+                    "title": " ".join(parser.title_parts).strip(), "published": parser.published,
+                    "text": text[:config.WEB_MAX_TEXT_CHARS]}, "limitations":
+                    ["Текст страницы сокращен."] if len(text) > config.WEB_MAX_TEXT_CHARS else []}
+        raise ValueError("Превышено число перенаправлений.")
+    except (OSError, ValueError, http.client.HTTPException, ssl.SSLError) as exc:
+        return {"status": "error", "data": None, "limitations": [f"Не удалось прочитать страницу: {type(exc).__name__}."]}

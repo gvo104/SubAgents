@@ -1,0 +1,120 @@
+import json
+from io import BytesIO
+from urllib.error import HTTPError
+
+import pytest
+
+from agent.agents.base import EventLog
+from agent.agents.web_researcher import WebResearcher
+from agent.models import Task
+from agent.tools import web
+
+
+class Response(BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *args): self.close()
+
+
+def test_search_extracts_web_only_and_no_leak(monkeypatch):
+    monkeypatch.setenv("SEND_BASE_API_KEY", "test-secret-123")
+    payload = {"outputs": [{"data": {"web": {"results": [{"url": "https://example.org/a", "title": "A", "description": "B", "thumbnail": {"url": "https://example.org/img"}}]}, "news": {"results": [{"url": "https://example.org/news"}]}}}]}
+    def fake(req, timeout):
+        assert req.get_header("Authorization") == "Bearer test-secret-123"
+        return Response(json.dumps(payload).encode())
+    monkeypatch.setattr(web, "urlopen", fake)
+    result = web.search("energy")
+    assert result["status"] == "ok"
+    assert [r["url"] for r in result["data"]] == ["https://example.org/a"]
+    assert "test-secret-123" not in json.dumps(result)
+
+
+def test_search_failure_and_empty(monkeypatch):
+    monkeypatch.setenv("SEND_BASE_API_KEY", "abc123")
+    monkeypatch.setattr(web, "urlopen", lambda *a, **k: Response(b'{"outputs":[{"data":{"web":{"results":[]}}}]}'))
+    assert web.search("energy")["status"] == "partial"
+    def fail(*a, **k): raise HTTPError("https://example.org", 401, "bad", {}, None)
+    monkeypatch.setattr(web, "urlopen", fail)
+    assert web.search("energy")["status"] == "error"
+    def timeout(*a, **k): raise TimeoutError()
+    monkeypatch.setattr(web, "urlopen", timeout)
+    assert web.search("energy")["status"] == "error"
+
+
+def test_read_html_redirect_pdf_and_failure(monkeypatch):
+    seen = []
+    def fake(url):
+        seen.append(url)
+        if len(seen) == 1: return 302, {"Location": "/other"}, b""
+        return 200, {"Content-Type": "text/html; charset=utf-8"}, b'<title>Title</title><meta property="article:published_time" content="2023-01-01"><p>Energy</p><script>hidden</script>'
+    monkeypatch.setattr(web, "_fetch", fake)
+    result = web.read_page("https://example.org/a")
+    assert result["data"]["url"] == "https://example.org/other"
+    assert result["data"]["published"] == "2023-01-01"
+    assert "hidden" not in result["data"]["text"]
+    monkeypatch.setattr(web, "_fetch", lambda url: (200, {"Content-Type": "application/pdf"}, b"pdf"))
+    assert web.read_page("https://example.org/a")["status"] == "error"
+    monkeypatch.setattr(web, "_fetch", lambda url: (403, {}, b""))
+    assert web.read_page("https://example.org/a")["status"] == "error"
+
+
+def test_block_local_and_redirect_to_local(monkeypatch):
+    with pytest.raises(ValueError): web._address("http://127.0.0.1/")
+    with pytest.raises(ValueError): web._address("http://localhost/")
+    monkeypatch.setattr(web.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("10.0.0.2", 80))])
+    with pytest.raises(ValueError): web._address("http://example.org/")
+    def redirect(url):
+        if url.endswith("/public"): return 302, {"Location": "http://127.0.0.1/"}, b""
+        web._address(url)
+    monkeypatch.setattr(web, "_fetch", redirect)
+    assert web.read_page("https://example.org/public")["status"] == "error"
+
+
+class FakeChain:
+    def __init__(self, actions): self.actions = iter(actions); self.inputs = []
+    def invoke(self, inputs): self.inputs.append(inputs); return json.dumps(next(self.actions))
+
+
+def action(tool, **args): return {"action": "tool", "tool": tool, "arguments": args}
+
+
+def test_researcher_sources_and_unknown_id(tmp_path, monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(3)]
+    monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
+    monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "title", "published": None, "text": "evidence"}, "limitations": []})
+    draft = {"facts": [{"description": "found", "source_ids": ["source-1"], "relation": "context"}, {"description": "invented", "source_ids": ["source-9"], "relation": ""}], "unconfirmed": []}
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
+    researcher.chain = FakeChain([action("search", query="Germany renewables 2023"), *(action("read_page", url=u) for u in urls), {"action": "finish", "result": json.dumps(draft)}])
+    task = Task(executor="web_researcher", description="Исследовать рост ВИЭ", expected_result="Источники", inputs={"analysis": "рост в Германии 2010–2023"})
+    result = researcher.run(task, parent_id="root")
+    assert len(result.data["sources"]) == 3
+    assert len(result.data["facts"]) == 1
+    assert result.status == "partial"
+    assert "рост в Германии" in researcher.chain.inputs[0]["task"]
+    assert "source-1" in researcher.chain.inputs[-1]["history"]
+    assert '"parent_id": "root"' in researcher.log.path.read_text()
+
+
+def test_read_rejects_unsolicited_url_and_limits(tmp_path):
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"), max_steps=2)
+    researcher.chain = FakeChain([action("read_page", url="https://example.org/"), {"action": "finish", "result": '{"facts": [], "unconfirmed": ["не найдено"]}'}])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.status == "partial"
+    assert result.data["unconfirmed"] == ["не найдено"]
+    assert not result.data["sources"]
+
+
+def test_full_research_result_and_call_limit(tmp_path, monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(3)]
+    monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
+    monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": "2023", "text": "evidence"}, "limitations": []})
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
+    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []})}
+    researcher.chain = FakeChain([action("search", query="energy"), *(action("read_page", url=u) for u in urls), finish])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.status == "ok"
+    assert len(result.data["sources"]) == 3
+    researcher = WebResearcher(None, EventLog(tmp_path / "limited.jsonl"), max_tool_calls=1)
+    researcher.chain = FakeChain([action("search", query="energy")])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.stop_reason == "tool_limit"
+    assert result.status == "partial"
