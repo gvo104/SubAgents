@@ -132,8 +132,12 @@ class BaseAgent:
                 observation = function(args, session_id)
                 if isinstance(observation, Result):
                     observation = observation.model_dump(mode="json")
-                if isinstance(observation, dict) and observation.get("status") not in {"ok", "partial"}:
-                    failures[name] = f"{name}: {observation.get('status', 'error')}"
+                if isinstance(observation, dict) and observation.get("status") == "partial" and "session_id" in observation:
+                    failures[name] = f"{name}: partial"
+                    successful_tools.discard(name)
+                elif isinstance(observation, dict) and observation.get("status") not in {"ok", "partial"}:
+                    detail = observation.get("limitations", [])
+                    failures[name] = f"{name}: {detail[0] if detail else observation.get('status', 'error')}"
                 else:
                     successful_tools.add(name)
                     failures.pop(name, None)
@@ -145,10 +149,15 @@ class BaseAgent:
                 invalid_actions[signature] = invalid_actions.get(signature, 0) + 1
             except Exception as exc:
                 observation = {"status": "error", "error": type(exc).__name__}
-                failures[name] = f"{name}: {type(exc).__name__}"
+                if not (isinstance(exc, RuntimeError) and attempts.get(name, 0) >= self.max_attempts and name in failures):
+                    failures[name] = f"{name}: {type(exc).__name__}"
             step = {"action": action.model_dump(), "observation": observation}
             history.append(step)
             self.log.emit("tool_call", session_id=session_id, **step)
+            if isinstance(observation, dict) and observation.get("error") == "RuntimeError" and attempts.get(name, 0) >= self.max_attempts:
+                reason = "attempt_limit"
+                limitations.append(f"Исчерпан лимит вызовов инструмента {name}.")
+                break
             if isinstance(observation, dict) and observation.get("error") == "ValidationError" and invalid_actions[signature] >= config.MAX_IDENTICAL_INVALID_ACTIONS:
                 reason = "repeated_invalid_action"
                 limitations.append("Повторяется один и тот же неверный вызов инструмента.")

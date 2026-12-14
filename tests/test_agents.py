@@ -117,7 +117,7 @@ def test_attempt_limit_and_preserve_observations_on_planner_failure(tmp_path):
     action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
     coordinator, _ = setup_coordinator(tmp_path, [action, action], max_attempts=1)
     result = coordinator.run(task())
-    assert result.stop_reason == "planner_error"
+    assert result.stop_reason == "attempt_limit"
     assert len(result.observations) == 2
     assert result.observations[1]["observation"]["error"] == "RuntimeError"
 
@@ -193,3 +193,15 @@ def test_parse_action_allows_plain_suffix_and_fenced_json():
         parse_action('{"action":"finish"} {"action":"tool","tool":"x"}')
     with pytest.raises(ValueError):
         parse_action('{"action":"finish"} [1,2]')
+
+
+def test_partial_subagent_does_not_make_coordinator_complete(tmp_path):
+    from agent.models import Result
+    analyst = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    researcher = {"action": "tool", "tool": "web_researcher", "arguments": task("web_researcher").model_dump()}
+    coordinator, _ = setup_coordinator(tmp_path, [analyst, researcher, {"action": "finish", "result": "готово"}])
+    coordinator.children["data_analyst"].run = lambda *a, **k: Result(status="ok", stop_reason="finish", session_id="a")
+    coordinator.children["web_researcher"].run = lambda *a, **k: Result(status="partial", stop_reason="finish", session_id="w", limitations=["Нет источников"])
+    result = coordinator.run(task())
+    assert result.status == "partial"
+    assert "web_researcher: partial" in result.limitations

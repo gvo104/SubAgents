@@ -118,3 +118,17 @@ def test_full_research_result_and_call_limit(tmp_path, monkeypatch):
     result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
     assert result.stop_reason == "tool_limit"
     assert result.status == "partial"
+
+
+def test_exhausted_search_attempts_stop_repetition(tmp_path, monkeypatch):
+    calls = []
+    def fail(q):
+        calls.append(q)
+        return {"status": "error", "data": [], "limitations": ["Ошибка поиска: TimeoutError."]}
+    monkeypatch.setattr(web, "search", fail)
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"), max_attempts=2)
+    researcher.chain = FakeChain([action("search", query=f"query {i}") for i in range(10)])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert len(calls) == 2
+    assert result.stop_reason == "attempt_limit"
+    assert result.status == "partial"
