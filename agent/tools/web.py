@@ -15,15 +15,69 @@ import config
 
 
 def search(query):
+    if config.WEB_SEARCH_PROVIDER == "ddgs":
+        return search_ddgs(query)
+    if config.WEB_SEARCH_PROVIDER == "sandbase":
+        return search_sandbase(query)
+    return {"status": "error", "data": [], "limitations": ["Неизвестный поисковый сервис."]}
+
+
+def search_ddgs(query):
+    from ddgs import DDGS
+
+    try:
+        results = DDGS(timeout=config.DDGS_TIMEOUT_SECONDS).text(
+            query, max_results=config.WEB_SEARCH_RESULTS, backend=config.DDGS_BACKEND)
+        items = []
+        for item in results:
+            url = item.get("href", "")
+            if config.DDGS_BACKEND == "brave" and url.startswith("/go/v1/"):
+                url = _brave_target(url) or ""
+            if urlsplit(url).scheme not in {"http", "https"} or not urlsplit(url).hostname:
+                continue
+            items.append({"title": item.get("title", ""), "url": url, "snippet": item.get("body", "")})
+        return {"status": "ok" if items else "partial", "data": items,
+                "limitations": [] if items else ["Поиск не вернул веб-страниц."]}
+    except Exception as exc:
+        return {"status": "error", "data": [], "limitations": [f"Ошибка поиска: {type(exc).__name__}."]}
+
+
+class _LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.append(dict(attrs).get("href", ""))
+
+
+def _brave_target(path):
+    # Brave иногда выдает промежуточную страницу проверки ссылки.
+    try:
+        status, headers, body = _fetch(urljoin("https://search.brave.com", path))
+        if status != 200 or "text/html" not in {k.lower(): v for k, v in headers.items()}.get("content-type", "").lower() or len(body) > config.WEB_MAX_BYTES:
+            return None
+        parser = _LinkParser()
+        parser.feed(body.decode("utf-8", errors="replace"))
+        for link in parser.links:
+            parsed = urlsplit(link)
+            if parsed.scheme in {"http", "https"} and parsed.hostname and parsed.hostname.lower() not in {"brave.com", "search.brave.com"}:
+                return link
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    return None
+
+
+def search_sandbase(query):
     load_dotenv(config.ENV_FILE, override=False)
     key = os.getenv("SEND_BASE_API_KEY", "").strip()
     if not key:
         return {"status": "error", "data": [], "limitations": ["Не задан SEND_BASE_API_KEY."]}
-    req = Request(config.SANDBASE_SEARCH_URL, data=json.dumps({"q": query, "count": config.WEB_SEARCH_RESULTS,
-                  "result_filter": ["web"], "text_decorations": False}).encode(),
+    req = Request(config.SANDBASE_SEARCH_URL, data=json.dumps({"q": query, "count": config.WEB_SEARCH_RESULTS}).encode(),
                   headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
     try:
-        with urlopen(req, timeout=config.WEB_TIMEOUT_SECONDS) as response:
+        with urlopen(req, timeout=config.WEB_SEARCH_TIMEOUT_SECONDS) as response:
             raw = response.read(config.WEB_MAX_BYTES + 1)
         if len(raw) > config.WEB_MAX_BYTES:
             raise ValueError("Слишком большой ответ API.")

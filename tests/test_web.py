@@ -22,7 +22,7 @@ def test_search_extracts_web_only_and_no_leak(monkeypatch):
         assert req.get_header("Authorization") == "Bearer test-secret-123"
         return Response(json.dumps(payload).encode())
     monkeypatch.setattr(web, "urlopen", fake)
-    result = web.search("energy")
+    result = web.search_sandbase("energy")
     assert result["status"] == "ok"
     assert [r["url"] for r in result["data"]] == ["https://example.org/a"]
     assert "test-secret-123" not in json.dumps(result)
@@ -31,13 +31,13 @@ def test_search_extracts_web_only_and_no_leak(monkeypatch):
 def test_search_failure_and_empty(monkeypatch):
     monkeypatch.setenv("SEND_BASE_API_KEY", "abc123")
     monkeypatch.setattr(web, "urlopen", lambda *a, **k: Response(b'{"outputs":[{"data":{"web":{"results":[]}}}]}'))
-    assert web.search("energy")["status"] == "partial"
+    assert web.search_sandbase("energy")["status"] == "partial"
     def fail(*a, **k): raise HTTPError("https://example.org", 401, "bad", {}, None)
     monkeypatch.setattr(web, "urlopen", fail)
-    assert web.search("energy")["status"] == "error"
+    assert web.search_sandbase("energy")["status"] == "error"
     def timeout(*a, **k): raise TimeoutError()
     monkeypatch.setattr(web, "urlopen", timeout)
-    assert web.search("energy")["status"] == "error"
+    assert web.search_sandbase("energy")["status"] == "error"
 
 
 def test_read_html_redirect_pdf_and_failure(monkeypatch):
@@ -132,3 +132,36 @@ def test_exhausted_search_attempts_stop_repetition(tmp_path, monkeypatch):
     assert len(calls) == 2
     assert result.stop_reason == "attempt_limit"
     assert result.status == "partial"
+
+
+def test_ddgs_search_and_provider_selection(monkeypatch):
+    import ddgs
+    from agent import tools
+    import config
+    class FakeDDGS:
+        def __init__(self, timeout): self.timeout = timeout
+        def text(self, query, max_results, backend):
+            assert backend == "yahoo"
+            return [{"title": "Energy", "href": "https://example.org/a", "body": "Snippet"},
+                    {"title": "bad", "href": "/relative", "body": ""}]
+    monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+    monkeypatch.setattr(config, "WEB_SEARCH_PROVIDER", "ddgs")
+    result = web.search("energy")
+    assert result["status"] == "ok"
+    assert result["data"] == [{"title": "Energy", "url": "https://example.org/a", "snippet": "Snippet"}]
+    monkeypatch.setattr(config, "WEB_SEARCH_PROVIDER", "unknown")
+    assert web.search("energy")["status"] == "error"
+
+
+def test_brave_intermediate_link_resolves_original(monkeypatch):
+    import ddgs
+    import config
+    class FakeDDGS:
+        def __init__(self, timeout): pass
+        def text(self, *args, **kwargs):
+            return [{"title": "Article", "href": "/go/v1/opaque", "body": "Snippet"}]
+    monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+    monkeypatch.setattr(config, "DDGS_BACKEND", "brave")
+    monkeypatch.setattr(web, "_fetch", lambda url: (200, {"Content-Type": "text/html"}, b'<a href="https://example.org/article">Article</a>'))
+    result = web.search_ddgs("energy")
+    assert result["data"][0]["url"] == "https://example.org/article"
