@@ -15,3 +15,14 @@ AGENT_LIMITS = {
     "data_analyst": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
     "web_researcher": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
 }
+
+# Метаданные привязаны к конкретным локальным файлам, а не к произвольному CSV.
+OWID_METADATA = {
+    "source": "https://github.com/owid/energy-data",
+    "downloaded_at": "2026-12-14",
+    "codebook": ROOT / "data/owid-energy-codebook.csv",
+}
+DATASET_METADATA = {
+    DATA_FILE: OWID_METADATA,
+    ROOT / "data/owid-energy-data.csv": OWID_METADATA,
+}
