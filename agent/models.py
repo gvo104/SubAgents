@@ -33,3 +33,45 @@ class Result(BaseModel):
     limitations: list[str] = Field(default_factory=list)
     stop_reason: str
     session_id: str
+    observations: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class Calculation(BaseModel):
+    id: str
+    description: str
+    value: Any
+    group: str | None = None
+    period: str | None = None
+
+
+class Chart(BaseModel):
+    path: str
+    title: str
+    description: str
+
+
+class AnalysisData(BaseModel):
+    description: str = ""
+    calculations: list[Calculation] = Field(default_factory=list)
+    charts: list[Chart] = Field(default_factory=list)
+    conclusions: list[str] = Field(default_factory=list)
+    questions: list[str] = Field(default_factory=list)
+
+
+class Source(BaseModel):
+    id: str
+    title: str
+    url: str
+    published: str | None = None
+
+
+class ResearchFact(BaseModel):
+    description: str
+    source_ids: list[str] = Field(default_factory=list)
+    relation: str = ""
+
+
+class ResearchData(BaseModel):
+    facts: list[ResearchFact] = Field(default_factory=list)
+    sources: list[Source] = Field(default_factory=list)
+    unconfirmed: list[str] = Field(default_factory=list)

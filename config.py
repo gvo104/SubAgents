@@ -10,5 +10,8 @@ LLM_REASONING_EFFORT = "low"
 LLM_TEMPERATURE = 0
 LLM_MAX_TOKENS = 4000
 LLM_TIMEOUT_SECONDS = 120
-AGENT_MAX_STEPS = 8
-AGENT_MAX_TOOL_CALLS = 8
+AGENT_LIMITS = {
+    "coordinator": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
+    "data_analyst": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
+    "web_researcher": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
+}

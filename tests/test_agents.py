@@ -95,3 +95,35 @@ def test_early_finish_cannot_claim_complete_report(tmp_path):
     result = coordinator.run(task())
     assert result.status == "partial"
     assert "data_analyst" in result.limitations[0]
+
+
+def test_retry_success_clears_failure_and_preserves_history(tmp_path):
+    from agent.models import Result
+
+    action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    coordinator, log = setup_coordinator(tmp_path, [action, action, {"action": "finish", "result": "готово"}])
+    coordinator.required_tools = frozenset({"data_analyst"})
+    outcomes = iter([Result(status="error", stop_reason="error", session_id="1"),
+                     Result(status="ok", data={"calculations": [{"id": "c1", "value": 3}]}, stop_reason="finish", session_id="2")])
+    coordinator.children["data_analyst"].run = lambda *args, **kwargs: next(outcomes)
+    result = coordinator.run(task())
+    assert result.status == "ok"
+    assert len(result.observations) == 2
+    assert "c1" in coordinator.chain.inputs[-1]["history"]
+    assert '"status": "error"' in log.path.read_text()
+
+
+def test_attempt_limit_and_preserve_observations_on_planner_failure(tmp_path):
+    action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    coordinator, _ = setup_coordinator(tmp_path, [action, action], max_attempts=1)
+    result = coordinator.run(task())
+    assert result.stop_reason == "planner_error"
+    assert len(result.observations) == 2
+    assert result.observations[1]["observation"]["error"] == "RuntimeError"
+
+
+def test_log_redacts_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_API_KEY", "secret-1234")
+    log = EventLog(tmp_path / "events.jsonl")
+    log.emit("test", data="value secret-1234")
+    assert "secret-1234" not in log.path.read_text()
