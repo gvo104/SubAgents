@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+from datetime import datetime, timezone
+from time import perf_counter
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -41,7 +43,7 @@ class EventLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def emit(self, event, **fields):
-        line = json.dumps({"event": event, **fields}, ensure_ascii=False, default=str)
+        line = json.dumps({"event": event, "timestamp_utc": datetime.now(timezone.utc).isoformat(), **fields}, ensure_ascii=False, default=str)
         for name, value in os.environ.items():
             if value and len(value) >= 4 and any(marker in name.upper() for marker in ("KEY", "TOKEN", "PASSWORD", "SECRET")):
                 line = line.replace(json.dumps(value, ensure_ascii=False)[1:-1], "[REDACTED]")
@@ -95,13 +97,16 @@ class BaseAgent:
                 context_history = [*context_history, {"observation": {"status": "attempt_limit", "message": "Лимит инструментов исчерпан: " + ", ".join(exhausted) + ". Не вызывай их повторно; используй другие доступные инструменты или заверши работу с имеющимися результатами."}}]
             if calls >= self.max_tool_calls:
                 context_history = [*context_history, {"observation": {"status": "tool_limit", "message": "Лимит вызовов инструментов исчерпан. Заверши действие finish с имеющимися результатами."}}]
+            model_started = perf_counter()
+            self.log.emit("model_start", session_id=session_id, step=step_number + 1)
             try:
                 raw = self.chain.invoke({"task": task.model_dump_json(), "history": json.dumps(context_history, ensure_ascii=False)})
             except Exception as exc:
                 reason, status = ("tool_limit", "partial") if calls >= self.max_tool_calls else ("planner_error", "error")
                 limitations.append(f"Ошибка вызова модели: {type(exc).__name__}")
-                self.log.emit("model_error", session_id=session_id, error_type=type(exc).__name__)
+                self.log.emit("model_error", session_id=session_id, error_type=type(exc).__name__, elapsed_seconds=round(perf_counter() - model_started, 3))
                 break
+            self.log.emit("model_call", session_id=session_id, elapsed_seconds=round(perf_counter() - model_started, 3))
             try:
                 action = parse_action(raw)
             except (ValidationError, ValueError, IndexError, AttributeError) as exc:
@@ -124,6 +129,8 @@ class BaseAgent:
                 reason = "tool_limit"
                 break
             name = action.tool
+            tool_started = perf_counter()
+            self.log.emit("tool_start", session_id=session_id, tool=name)
             try:
                 if name not in tools:
                     raise ValueError("Инструмент недоступен.")
@@ -157,7 +164,7 @@ class BaseAgent:
                     failures[name] = f"{name}: {type(exc).__name__}"
             step = {"action": action.model_dump(), "observation": observation}
             history.append(step)
-            self.log.emit("tool_call", session_id=session_id, **step)
+            self.log.emit("tool_call", session_id=session_id, elapsed_seconds=round(perf_counter() - tool_started, 3), **step)
             if isinstance(observation, dict) and observation.get("error") == "RuntimeError" and attempts.get(name, 0) >= self.max_attempts:
                 exhausted_requests[name] = exhausted_requests.get(name, 0) + 1
                 if exhausted_requests[name] >= 2:

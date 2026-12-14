@@ -70,3 +70,12 @@ def test_real_data():
     assert values["FRA"] == pytest.approx(13.25424, abs=1e-4)
     assert values["POL"] == pytest.approx(20.76652, abs=1e-4)
     assert overview(full, countries=["USA"], start_year=2000, end_year=2002)["data"]["rows"] == 3
+
+
+def test_arbitrary_input_not_labeled_owid(tmp_path, monkeypatch):
+    path = tmp_path / 'other.csv'
+    path.write_text('value\n1\n', encoding='utf-8')
+    monkeypatch.setattr(config, 'DATA_FILE', path)
+    result = overview(path)
+    assert result['data']['metadata'] == {}
+    assert any('Метаданные источника' in item for item in result['limitations'])

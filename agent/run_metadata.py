@@ -20,7 +20,12 @@ def save_run_metadata(run_dir, question, data_file):
                 'settings': {'llm_provider': config.LLM_PROVIDER, 'model': config.LLM_MODELS[config.LLM_PROVIDER],
                              'temperature': config.LLM_TEMPERATURE, 'max_tokens': config.LLM_MAX_TOKENS,
                              'timeout_seconds': config.LLM_TIMEOUT_SECONDS, 'agent_limits': config.AGENT_LIMITS,
-                             'search_provider': config.WEB_SEARCH_PROVIDER}}
+                             'search_provider': config.WEB_SEARCH_PROVIDER,
+                             'search_timeout_seconds': config.WEB_SEARCH_TIMEOUT_SECONDS,
+                             'page_timeout_seconds': config.WEB_TIMEOUT_SECONDS,
+                             'search_results': config.WEB_SEARCH_RESULTS,
+                             'search_max_consecutive_errors': config.WEB_SEARCH_MAX_CONSECUTIVE_ERRORS,
+                             'page_text_limit': config.WEB_MAX_TEXT_CHARS}}
     path = Path(run_dir) / 'manifest.json'
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     return path

@@ -24,7 +24,7 @@ OWID_METADATA = {
     "codebook": ROOT / "data/owid-energy-codebook.csv",
 }
 DATASET_METADATA = {
-    DATA_FILE: OWID_METADATA,
+    ROOT / "data/energy-deu-fra-pol-2010-2023.csv": OWID_METADATA,
     ROOT / "data/owid-energy-data.csv": OWID_METADATA,
 }
 
@@ -36,8 +36,9 @@ DDGS_BACKENDS = ("yahoo", "brave", "duckduckgo")
 DDGS_TIMEOUT_SECONDS = 12
 SANDBASE_SEARCH_URL = "https://api.sandbase.ai/v1/api/brave/web"
 WEB_TIMEOUT_SECONDS = 15
-WEB_SEARCH_TIMEOUT_SECONDS = 120
+WEB_SEARCH_TIMEOUT_SECONDS = 30
 WEB_SEARCH_RESULTS = 5
+WEB_SEARCH_MAX_CONSECUTIVE_ERRORS = 2
 WEB_MAX_BYTES = 1_000_000
-WEB_MAX_TEXT_CHARS = 12000
+WEB_MAX_TEXT_CHARS = 6000
 WEB_MAX_REDIRECTS = 3

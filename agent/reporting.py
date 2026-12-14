@@ -1,6 +1,8 @@
 """Сборка автономного HTML из сохраненных результатов инструментов."""
 import base64
 import html
+import io
+from PIL import Image
 import json
 from pathlib import Path
 from urllib.parse import urlparse
@@ -20,14 +22,26 @@ def _children(result, name):
     return found
 
 
+def _cell(value):
+    if isinstance(value, (dict, list)):
+        return _table(value)
+    if isinstance(value, float):
+        return _text(f"{value:.3f}".rstrip("0").rstrip("."))
+    return _text(value)
+
+
 def _table(value):
     if isinstance(value, dict):
-        rows = [(k, json.dumps(v, ensure_ascii=False, allow_nan=False)) for k, v in value.items()]
-    elif isinstance(value, list):
-        rows = [(i + 1, json.dumps(v, ensure_ascii=False, allow_nan=False)) for i, v in enumerate(value)]
-    else:
-        rows = [("значение", str(value))]
-    return '<table><tbody>' + ''.join(f'<tr><th>{_text(k)}</th><td>{_text(v)}</td></tr>' for k, v in rows) + '</tbody></table>'
+        rows = ''.join(f'<tr><th>{_text(k)}</th><td>{_cell(v)}</td></tr>' for k, v in value.items())
+        return '<table><tbody>' + rows + '</tbody></table>'
+    if isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
+        columns = list(dict.fromkeys(k for row in value for k in row))
+        head = ''.join(f'<th>{_text(k)}</th>' for k in columns)
+        rows = ''.join('<tr>' + ''.join(f'<td>{_cell(row.get(k))}</td>' for k in columns) + '</tr>' for row in value)
+        return '<table><thead><tr>' + head + '</tr></thead><tbody>' + rows + '</tbody></table>'
+    if isinstance(value, list):
+        return '<ul>' + ''.join(f'<li>{_cell(v)}</li>' for v in value) + '</ul>'
+    return _cell(value)
 
 
 def build_report(result, question, run_dir):
@@ -48,6 +62,7 @@ def build_report(result, question, run_dir):
             f'<li>{_text(x.get("x"))} / {_text(x.get("y"))}: r={x["pearson"]:.3f}, n={_text(x.get("count"))}</li>' for x in strongest) + '</ul>')
     sections.append('<h2>Данные и анализ</h2>')
     dataset_sources = []
+    chart_types = set()
     if not analyses:
         limitations.append('Результат анализа отсутствует.')
     for child in analyses:
@@ -73,9 +88,12 @@ def build_report(result, question, run_dir):
                 if not path.is_relative_to(run_dir) or path.suffix.lower() != '.png':
                     raise ValueError('Недопустимый путь к изображению')
                 blob = path.read_bytes()
-                if not blob.startswith(b'\x89PNG\r\n\x1a\n'):
-                    raise ValueError('Поврежденное изображение')
+                with Image.open(io.BytesIO(blob)) as img:
+                    if img.format != 'PNG':
+                        raise ValueError('Неверный формат изображения')
+                    img.verify()
                 image = base64.b64encode(blob).decode('ascii')
+                chart_types.add(chart.get('type'))
                 sections.append(f'<figure><img alt="{_text(chart.get("title"))}" src="data:image/png;base64,{image}"><figcaption>{_text(chart.get("title"))}: {_text(chart.get("description"))}</figcaption></figure>')
             except (OSError, ValueError, KeyError):
                 limitations.append('Не удалось встроить график: ' + str(chart.get('title', 'без названия')))
@@ -83,11 +101,15 @@ def build_report(result, question, run_dir):
     if not researches:
         limitations.append('Результат веб-исследования отсутствует.')
     source_list = []
+    read_sources = []
     for child in researches:
         data = child['data']
         limitations.extend(child.get('limitations', []))
         limitations.extend(data.get('warnings', []))
         sources = {s.get('id'): s for s in data.get('sources', []) if urlparse(str(s.get('url', ''))).scheme in {'http', 'https'} and urlparse(str(s.get('url', ''))).hostname}
+        for source in sources.values():
+            if source not in read_sources:
+                read_sources.append(source)
         for fact in data.get('facts', []):
             refs = fact.get('source_ids') or []
             if not refs or any(ref not in sources for ref in refs):
@@ -102,10 +124,18 @@ def build_report(result, question, run_dir):
             sections.append('</ul>')
         for question_item in data.get('unconfirmed', []):
             limitations.append('Не подтверждено: ' + str(question_item))
+    uncited = [s for s in read_sources if s not in source_list]
+    if uncited:
+        sections.append('<h3>Прочитанные страницы без сформированных фактов</h3><ul>' + ''.join(
+            f'<li><a href="{_text(s["url"])}">{_text(s.get("title"))}</a></li>' for s in uncited) + '</ul>')
+    if len(chart_types - {None, ''}) < 2:
+        limitations.append('Менее двух встроенных графиков разных типов.')
+    if len({s['url'] for s in source_list}) < 3:
+        limitations.append('В отчете менее трех процитированных источников.')
     sections.append('<h2>Выводы и дальнейшее исследование</h2><p>Интерпретации и причинные объяснения требуют проверки по приведенным источникам. Корреляция не доказывает причинность; сравнение по странам и годам может отражать структуру выборки и временные тренды.</p>')
     sections.append('<h2>Ограничения</h2><ul>' + ''.join(f'<li>{_text(x)}</li>' for x in dict.fromkeys(limitations)) + ('<li>Ограничения субагентами не указаны.</li>' if not limitations else '') + '</ul>')
     sections.append('<h2>Источники</h2><ul>' + ''.join(f'<li><a href="{_text(url)}">Набор данных OWID</a></li>' for url in dict.fromkeys(dataset_sources)) + ''.join(f'<li><a href="{_text(s["url"])}">{_text(s.get("title"))}</a></li>' for s in source_list) + '</ul>')
-    report_status = result.status if not any(x.startswith(('Не удалось встроить график:', 'Исключен факт без', 'Результат анализа отсутствует.', 'Результат веб-исследования отсутствует.')) for x in limitations) else 'partial'
+    report_status = result.status if not any(x.startswith(('Не удалось встроить график:', 'Исключен факт без', 'Результат анализа отсутствует.', 'Результат веб-исследования отсутствует.', 'Менее двух встроенных', 'В отчете менее трех')) for x in limitations) else 'partial'
     document = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Аналитический отчет EDA</title><style>body{font:16px/1.5 sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;color:#20242a}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{border:1px solid #ccc;padding:.4em;text-align:left}img{max-width:100%}figure{margin:2em 0}a{overflow-wrap:anywhere}</style></head><body>' + ''.join(sections) + '</body></html>'
     return document.replace('__REPORT_STATUS__', _text(report_status)), list(dict.fromkeys(limitations))
 

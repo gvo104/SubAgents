@@ -1,5 +1,6 @@
 import sys
 import json
+import signal
 from datetime import datetime
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from agent.agents.web_researcher import WebResearcher
 from agent.llm import create_chat_model
 from agent.models import Task
 from agent.reporting import save_report
+from agent.recovery import recover_run
 from agent.run_metadata import save_run_metadata
 
 
@@ -91,6 +93,11 @@ def print_result(result, log_path):
 
 
 def main():
+    log = None
+    old_handler = signal.getsignal(signal.SIGTERM)
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
     try:
         if not config.DATA_FILE.is_file():
             raise ValueError(f"CSV не найден: {config.DATA_FILE}")
@@ -105,7 +112,7 @@ def main():
         result = coordinator.run(Task(executor="coordinator", description=question,
                                       expected_result="Аналитический отчет", inputs={"csv_path": str(config.DATA_FILE)}))
         report_path, report_limits = save_report(result, question, log.path.parent)
-        structural_errors = [x for x in report_limits if x.startswith(("Не удалось встроить", "Исключен факт", "Результат анализа отсутствует.", "Результат веб-исследования отсутствует."))]
+        structural_errors = [x for x in report_limits if x.startswith(("Не удалось встроить", "Исключен факт", "Результат анализа отсутствует.", "Результат веб-исследования отсутствует.", "Менее двух встроенных", "В отчете менее трех"))]
         if structural_errors and result.status == "ok":
             result.status = "partial"
             result.limitations.extend(x for x in structural_errors if x not in result.limitations)
@@ -118,8 +125,15 @@ def main():
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("\nОстановлено.", file=sys.stderr)
+        if log is not None and log.path.exists():
+            try:
+                print(f"\nЧастичный отчет: {recover_run(log.path.parent)}", file=sys.stderr)
+            except (OSError, ValueError, KeyError) as error:
+                print(f"Не удалось восстановить отчет: {type(error).__name__}", file=sys.stderr)
+        print("Остановлено.", file=sys.stderr)
         return 130
+    finally:
+        signal.signal(signal.SIGTERM, old_handler)
 
 
 if __name__ == "__main__":

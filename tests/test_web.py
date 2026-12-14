@@ -227,3 +227,39 @@ def test_three_pages_but_only_one_cited_is_partial(tmp_path, monkeypatch):
     result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
     assert result.status == "partial"
     assert any("менее чем на три" in item for item in result.limitations)
+
+
+def test_researcher_repairs_one_missing_outer_brace(tmp_path, monkeypatch):
+    urls = [f'https://example.org/{i}' for i in range(3)]
+    monkeypatch.setattr(web, 'search', lambda q: {'status': 'ok', 'data': [{'url': u} for u in urls], 'limitations': []})
+    monkeypatch.setattr(web, 'read_page', lambda u: {'status': 'ok', 'data': {'url': u, 'title': 'page', 'published': None, 'text': 'evidence'}, 'limitations': []})
+    researcher = WebResearcher(None, EventLog(tmp_path / 'events.jsonl'))
+    draft = json.dumps({'facts': [{'description': 'fact', 'source_ids': ['source-1', 'source-2', 'source-3'], 'relation': 'context'}], 'unconfirmed': []})[:-1]
+    researcher.chain = FakeChain([action('search', query='energy'), *(action('read_page', url=u) for u in urls), {'action': 'finish', 'result': draft}])
+    result = researcher.run(Task(executor='web_researcher', description='test', expected_result='test'))
+    assert result.status == 'ok'
+    assert len(result.data['facts']) == 1
+    assert any('автоматически закрыт' in warning for warning in result.data['warnings'])
+
+
+def test_researcher_receives_sources_ready_hint(tmp_path):
+    researcher = WebResearcher(None, EventLog(tmp_path / 'events.jsonl'))
+    history = [{'action': {'tool': 'read_page'}, 'observation': {'status': 'ok', 'data': {'id': f'source-{i}'}}} for i in range(3)]
+    context = researcher.model_history(history)
+    assert context[-1]['observation']['status'] == 'sources_ready'
+    assert len(history) == 3
+
+
+def test_consecutive_search_errors_limit_network_calls(tmp_path, monkeypatch):
+    import config
+    calls = []
+    monkeypatch.setattr(config, 'WEB_SEARCH_MAX_CONSECUTIVE_ERRORS', 2)
+    def fail(q):
+        calls.append(q)
+        return {'status': 'error', 'data': [], 'limitations': ['Timeout']}
+    monkeypatch.setattr(web, 'search', fail)
+    researcher = WebResearcher(None, EventLog(tmp_path / 'events.jsonl'), max_steps=4)
+    researcher.chain = FakeChain([action('search', query=f'q{i}') for i in range(3)] + [{'action': 'finish', 'result': '{"facts": [], "unconfirmed": []}'}])
+    result = researcher.run(Task(executor='web_researcher', description='test', expected_result='test'))
+    assert len(calls) == 2
+    assert 'Поиск остановлен' in result.observations[2]['observation']['limitations'][0]

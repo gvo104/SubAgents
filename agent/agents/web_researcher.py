@@ -3,6 +3,8 @@ from urllib.parse import urldefrag
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+import config
+
 from agent.agents.base import BaseAgent
 from agent.models import ResearchData, ResearchFact, Source
 from agent.tools import web
@@ -28,12 +30,28 @@ class WebResearcher(BaseAgent):
     name = "web_researcher"
     prompt_file = "web_researcher.md"
 
+    def model_history(self, history):
+        completed = {((step.get('observation') or {}).get('data') or {}).get('id')
+                     for step in history
+                     if (step.get('action') or {}).get('tool') == 'read_page'
+                     and (step.get('observation') or {}).get('status') == 'ok'}
+        completed.discard(None)
+        if len(completed) >= 3:
+            return [*history, {'observation': {'status': 'sources_ready', 'message':
+                    'Прочитано не менее трех источников. Если они отвечают поручению, заверши finish: короткий факт по каждому источнику и непроверенные вопросы.'}}]
+        return history
+
     def session_tools(self, task, session_id):
         found = set()
         ids = {}
+        errors = 0
 
         def search(args, sid):
+            nonlocal errors
+            if errors >= config.WEB_SEARCH_MAX_CONSECUTIVE_ERRORS:
+                return {"status": "error", "data": [], "limitations": ["Поиск остановлен после повторных сетевых ошибок; используйте найденные источники или завершите исследование."]}
             result = web.search(args.query)
+            errors = errors + 1 if result.get("status") == "error" else 0
             for item in result.get("data", []):
                 found.add(urldefrag(item["url"])[0])
             return result
@@ -71,7 +89,12 @@ class WebResearcher(BaseAgent):
                 text = result.data.strip()
                 if text.startswith("```") and text.endswith("```"):
                     text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-                draft = ResearchDraft.model_validate_json(text)
+                try:
+                    draft = ResearchDraft.model_validate_json(text)
+                except ValidationError:
+                    # Допускается только отсутствующая закрывающая скобка целого объекта.
+                    draft = ResearchDraft.model_validate_json(text + "}")
+                    warnings.append("В ответе исследователя автоматически закрыт JSON-объект; содержание не изменено.")
             except (ValidationError, ValueError, IndexError):
                 limitations.append("Не удалось разобрать структурированные выводы исследователя.")
         else:
