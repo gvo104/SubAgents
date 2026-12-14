@@ -1,0 +1,38 @@
+{
+  "created_utc": "2026-12-14T23:19:15.413098+00:00",
+  "question": "Проведи EDA данных по Германии, Франции и Польше за 2010–2023 годы: изучи пропуски, распределения и корреляции, построй два разных графика и найди внешние источники для исследования закономерностей.",
+  "input": {
+    "path": "/home/penguin/project/ITMO_3_sem/BYAM_course/SUBAGENTS/data/energy-deu-fra-pol-2010-2023.csv",
+    "sha256": "140924753e147dc8128601a48c15ff61e21647b588c03b7f273d2c0504337eb4",
+    "source": "https://github.com/owid/energy-data",
+    "downloaded_at": "2026-12-14"
+  },
+  "settings": {
+    "llm_provider": "routerai",
+    "model": "qwen/qwen3.8-27b",
+    "temperature": 0,
+    "max_tokens": 6000,
+    "timeout_seconds": 120,
+    "agent_limits": {
+      "coordinator": {
+        "max_steps": 8,
+        "max_tool_calls": 8,
+        "max_attempts": 3
+      },
+      "data_analyst": {
+        "max_steps": 14,
+        "max_tool_calls": 10,
+        "max_attempts": 3
+      },
+      "web_researcher": {
+        "max_steps": 22,
+        "max_tool_calls": 18,
+        "max_attempts": 8
+      }
+    },
+    "search_provider": "sandbase",
+    "search_timeout_seconds": 30,
+    "page_timeout_seconds": 15,
+    "search_results": 5
+  }
+}
