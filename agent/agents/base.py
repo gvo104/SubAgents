@@ -14,6 +14,27 @@ def validation_details(exc):
     return [{"field": ".".join(map(str, e["loc"])) or "response", "type": e["type"], "message": e["msg"]} for e in exc.errors(include_input=False, include_url=False)][:8]
 
 
+def parse_action(raw):
+    payload = raw.strip()
+    if payload.startswith("```"):
+        _, separator, payload = payload.partition("\n")
+        if not separator:
+            raise ValueError("Пустой блок ответа модели.")
+        payload = payload.lstrip()
+    try:
+        parsed, end = json.JSONDecoder().raw_decode(payload)
+    except json.JSONDecodeError:
+        return Action.model_validate_json(payload)
+    suffix = payload[end:].strip()
+    if suffix.startswith("```"):
+        suffix = suffix[3:].strip()
+    if any(char in suffix for char in "{}[]"):
+        raise ValueError("После действия обнаружены дополнительные структурированные данные.")
+    if not isinstance(parsed, dict):
+        raise ValueError("Действие должно быть JSON-объектом.")
+    return Action.model_validate(parsed)
+
+
 class EventLog:
     def __init__(self, path: Path):
         self.path = path
@@ -78,10 +99,7 @@ class BaseAgent:
                 self.log.emit("model_error", session_id=session_id, error_type=type(exc).__name__)
                 break
             try:
-                payload = raw.strip()
-                if payload.startswith("```") and payload.endswith("```"):
-                    payload = payload.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-                action = Action.model_validate_json(payload)
+                action = parse_action(raw)
             except (ValidationError, ValueError, IndexError, AttributeError) as exc:
                 invalid_responses += 1
                 details = validation_details(exc) if isinstance(exc, ValidationError) else [{"field": "response", "type": type(exc).__name__, "message": "Некорректный формат ответа."}]

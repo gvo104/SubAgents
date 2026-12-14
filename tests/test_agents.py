@@ -183,3 +183,13 @@ def test_automatically_pass_analysis_without_copying_into_action(tmp_path):
     assert "HUGE_METADATA" not in coordinator.chain.inputs[1]["history"]
     assert "HUGE_METADATA" not in str(seen[0].inputs)
     assert "HUGE_METADATA" in log.path.read_text()
+
+
+def test_parse_action_allows_plain_suffix_and_fenced_json():
+    from agent.agents.base import parse_action
+    assert parse_action('{"action":"finish","result":"готово"}\nЗавершено.').result == "готово"
+    assert parse_action('```json\n{"action":"finish","result":"готово"}\n```').action == "finish"
+    with pytest.raises(ValueError):
+        parse_action('{"action":"finish"} {"action":"tool","tool":"x"}')
+    with pytest.raises(ValueError):
+        parse_action('{"action":"finish"} [1,2]')
