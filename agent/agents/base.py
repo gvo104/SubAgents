@@ -51,6 +51,9 @@ class BaseAgent:
     def finalize(self, result, task):
         return result
 
+    def model_history(self, history):
+        return history
+
     def run(self, task: Task, parent_id: str | None = None) -> Result:
         session_id = str(uuid4())
         self.log.emit("session_start", session_id=session_id, parent_id=parent_id, agent=self.name, task=task.model_dump())
@@ -61,11 +64,16 @@ class BaseAgent:
         invalid_actions = {}
         reason, status, data = "step_limit", "partial", None
         limitations = []
-        for _ in range(self.max_steps):
+        for step_number in range(self.max_steps + 1):
+            if step_number == self.max_steps and calls < self.max_tool_calls:
+                break
+            context_history = self.model_history(history)
+            if calls >= self.max_tool_calls:
+                context_history = [*context_history, {"observation": {"status": "tool_limit", "message": "Лимит вызовов инструментов исчерпан. Заверши действие finish с имеющимися результатами."}}]
             try:
-                raw = self.chain.invoke({"task": task.model_dump_json(), "history": json.dumps(history, ensure_ascii=False)})
+                raw = self.chain.invoke({"task": task.model_dump_json(), "history": json.dumps(context_history, ensure_ascii=False)})
             except Exception as exc:
-                reason, status = "planner_error", "error"
+                reason, status = ("tool_limit", "partial") if calls >= self.max_tool_calls else ("planner_error", "error")
                 limitations.append(f"Ошибка вызова модели: {type(exc).__name__}")
                 self.log.emit("model_error", session_id=session_id, error_type=type(exc).__name__)
                 break
@@ -89,6 +97,9 @@ class BaseAgent:
             if action.action == "finish":
                 reason, data = "finish", action.result
                 self.log.emit("finish_action", session_id=session_id, result=data)
+                break
+            if calls >= self.max_tool_calls:
+                reason = "tool_limit"
                 break
             name = action.tool
             try:
@@ -123,9 +134,6 @@ class BaseAgent:
             if isinstance(observation, dict) and observation.get("error") == "ValidationError" and invalid_actions[signature] >= config.MAX_IDENTICAL_INVALID_ACTIONS:
                 reason = "repeated_invalid_action"
                 limitations.append("Повторяется один и тот же неверный вызов инструмента.")
-                break
-            if calls >= self.max_tool_calls:
-                reason = "tool_limit"
                 break
         limitations.extend(failures.values())
         missing = self.required_tools - successful_tools

@@ -8,11 +8,11 @@ ENV_FILE = ROOT / ".env"
 LLM_MODEL = "qwen3.8-27b"
 LLM_REASONING_EFFORT = "low"
 LLM_TEMPERATURE = 0
-LLM_MAX_TOKENS = 4000
+LLM_MAX_TOKENS = 6000
 LLM_TIMEOUT_SECONDS = 120
 AGENT_LIMITS = {
     "coordinator": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
-    "data_analyst": {"max_steps": 12, "max_tool_calls": 8, "max_attempts": 3},
+    "data_analyst": {"max_steps": 14, "max_tool_calls": 10, "max_attempts": 3},
     "web_researcher": {"max_steps": 16, "max_tool_calls": 12, "max_attempts": 6},
 }
 

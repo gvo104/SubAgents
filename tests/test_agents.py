@@ -139,3 +139,47 @@ def test_print_result_preserves_partial_charts(capsys):
     output = capsys.readouterr().out
     assert "charts/a.png" in output
     assert "do not dump" not in output
+
+
+def test_coordinator_context_omits_child_history_but_keeps_log(tmp_path):
+    from agent.models import Result
+    action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    coordinator, log = setup_coordinator(tmp_path, [action, {"action": "finish", "result": "готово"}])
+    coordinator.children["data_analyst"].run = lambda *a, **k: Result(status="ok", data={"calculation": 42}, stop_reason="finish", session_id="child", observations=[{"large": "HISTORY_SENTINEL"}])
+    coordinator.run(task())
+    assert "HISTORY_SENTINEL" not in coordinator.chain.inputs[1]["history"]
+    assert "42" in coordinator.chain.inputs[1]["history"]
+    assert "HISTORY_SENTINEL" in log.path.read_text()
+
+
+def test_finish_after_tool_limit(tmp_path):
+    from agent.models import Result
+    action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    coordinator, _ = setup_coordinator(tmp_path, [action, {"action": "finish", "result": "итог"}], max_tool_calls=1)
+    coordinator.required_tools = frozenset({"data_analyst"})
+    coordinator.children["data_analyst"].run = lambda *a, **k: Result(status="ok", stop_reason="finish", session_id="child")
+    result = coordinator.run(task())
+    assert result.stop_reason == "finish"
+    assert result.data == "итог"
+    assert "tool_limit" in coordinator.chain.inputs[1]["history"]
+
+
+def test_automatically_pass_analysis_without_copying_into_action(tmp_path):
+    from agent.models import Result
+    analyst_action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    research_task = task("web_researcher").model_copy(update={"inputs": {}})
+    research_action = {"action": "tool", "tool": "web_researcher", "arguments": research_task.model_dump()}
+    coordinator, log = setup_coordinator(tmp_path, [analyst_action, research_action, {"action": "finish", "result": "готово"}])
+    data = {"description": "EDA", "calculations": [{"id": "c1", "description": "correlations", "value": {"r": 0.8}}, {"id": "c2", "description": "overview", "value": {"rows": 42, "metadata": {"long": "HUGE_METADATA"}}}], "conclusions": [], "questions": []}
+    coordinator.children["data_analyst"].run = lambda *a, **k: Result(status="ok", data=data, stop_reason="finish", session_id="analyst")
+    seen = []
+    def research(t, **kwargs):
+        seen.append(t)
+        return Result(status="ok", data={}, stop_reason="finish", session_id="researcher")
+    coordinator.children["web_researcher"].run = research
+    result = coordinator.run(task())
+    assert result.status == "ok"
+    assert seen[0].inputs["analysis"]["calculations"][0]["value"]["r"] == 0.8
+    assert "HUGE_METADATA" not in coordinator.chain.inputs[1]["history"]
+    assert "HUGE_METADATA" not in str(seen[0].inputs)
+    assert "HUGE_METADATA" in log.path.read_text()
