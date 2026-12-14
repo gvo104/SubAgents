@@ -54,6 +54,7 @@ class WebResearcher(BaseAgent):
 
     def finalize(self, result, task):
         sources = {}
+        warnings = []
         limitations = list(result.limitations)
         for step in result.observations:
             action = step.get("action") or {}
@@ -63,7 +64,7 @@ class WebResearcher(BaseAgent):
             data = obs.get("data") or {}
             source = Source(id=data["id"], url=data["url"], title=data.get("title") or data["url"], published=data.get("published"))
             sources[source.id] = source
-            limitations.extend(obs.get("limitations", []))
+            warnings.extend(obs.get("limitations", []))
         draft = ResearchDraft()
         if isinstance(result.data, str):
             try:
@@ -85,7 +86,7 @@ class WebResearcher(BaseAgent):
             limitations.append("Прочитано менее трех разных источников.")
         if not facts:
             limitations.append("Нет фактов со ссылками на прочитанные источники.")
-        result.data = ResearchData(facts=facts, sources=list(sources.values()), unconfirmed=draft.unconfirmed).model_dump(mode="json")
+        result.data = ResearchData(facts=facts, sources=list(sources.values()), unconfirmed=draft.unconfirmed, warnings=list(dict.fromkeys(warnings))).model_dump(mode="json")
         result.limitations = list(dict.fromkeys(limitations))
         if result.status == "ok" and result.limitations:
             result.status = "partial"

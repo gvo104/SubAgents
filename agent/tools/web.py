@@ -25,21 +25,25 @@ def search(query):
 def search_ddgs(query):
     from ddgs import DDGS
 
-    try:
-        results = DDGS(timeout=config.DDGS_TIMEOUT_SECONDS).text(
-            query, max_results=config.WEB_SEARCH_RESULTS, backend=config.DDGS_BACKEND)
-        items = []
-        for item in results:
-            url = item.get("href", "")
-            if config.DDGS_BACKEND == "brave" and url.startswith("/go/v1/"):
-                url = _brave_target(url) or ""
-            if urlsplit(url).scheme not in {"http", "https"} or not urlsplit(url).hostname:
-                continue
-            items.append({"title": item.get("title", ""), "url": url, "snippet": item.get("body", "")})
-        return {"status": "ok" if items else "partial", "data": items,
-                "limitations": [] if items else ["Поиск не вернул веб-страниц."]}
-    except Exception as exc:
-        return {"status": "error", "data": [], "limitations": [f"Ошибка поиска: {type(exc).__name__}."]}
+    attempts = []
+    for backend in config.DDGS_BACKENDS:
+        try:
+            results = DDGS(timeout=config.DDGS_TIMEOUT_SECONDS).text(
+                query, max_results=config.WEB_SEARCH_RESULTS, backend=backend)
+            items = []
+            for item in results:
+                url = item.get("href", "")
+                if backend == "brave" and url.startswith("/go/v1/"):
+                    url = _brave_target(url) or ""
+                if urlsplit(url).scheme not in {"http", "https"} or not urlsplit(url).hostname:
+                    continue
+                items.append({"title": item.get("title", ""), "url": url, "snippet": item.get("body", "")})
+            attempts.append({"backend": backend, "status": "ok" if items else "empty"})
+            if items:
+                return {"status": "ok", "data": items, "limitations": [], "attempts": attempts}
+        except Exception as exc:
+            attempts.append({"backend": backend, "status": "error", "error": type(exc).__name__})
+    return {"status": "error", "data": [], "limitations": ["Поисковые движки недоступны или не вернули страниц."], "attempts": attempts}
 
 
 class _LinkParser(HTMLParser):
@@ -187,5 +191,10 @@ def read_page(url):
                     "text": text[:config.WEB_MAX_TEXT_CHARS]}, "limitations":
                     ["Текст страницы сокращен."] if len(text) > config.WEB_MAX_TEXT_CHARS else []}
         raise ValueError("Превышено число перенаправлений.")
-    except (OSError, ValueError, http.client.HTTPException, ssl.SSLError) as exc:
+    except ValueError as exc:
+        message = str(exc)
+        safe = (message if message.startswith("HTTP ") and message[5:].rstrip(".").isdigit()
+                else "Страница недоступна, имеет неподдерживаемый формат или не прошла проверку адреса.")
+        return {"status": "error", "data": None, "limitations": [f"Не удалось прочитать страницу: {safe}"]}
+    except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
         return {"status": "error", "data": None, "limitations": [f"Не удалось прочитать страницу: {type(exc).__name__}."]}

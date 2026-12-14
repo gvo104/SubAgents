@@ -161,7 +161,7 @@ def test_brave_intermediate_link_resolves_original(monkeypatch):
         def text(self, *args, **kwargs):
             return [{"title": "Article", "href": "/go/v1/opaque", "body": "Snippet"}]
     monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
-    monkeypatch.setattr(config, "DDGS_BACKEND", "brave")
+    monkeypatch.setattr(config, "DDGS_BACKENDS", ("brave",))
     monkeypatch.setattr(web, "_fetch", lambda url: (200, {"Content-Type": "text/html"}, b'<a href="https://example.org/article">Article</a>'))
     result = web.search_ddgs("energy")
     assert result["data"][0]["url"] == "https://example.org/article"
@@ -179,3 +179,39 @@ def test_researcher_can_finish_after_search_attempt_limit(tmp_path, monkeypatch)
     assert len(result.data["sources"]) == 3
     assert len(result.data["facts"]) == 1
     assert "attempt_limit" in researcher.chain.inputs[-1]["history"]
+
+
+def test_truncated_source_is_warning_not_failure(tmp_path, monkeypatch):
+    urls = [f"https://example.org/{i}" for i in range(3)]
+    monkeypatch.setattr(web, "search", lambda q: {"status": "ok", "data": [{"url": u, "title": "t"} for u in urls], "limitations": []})
+    monkeypatch.setattr(web, "read_page", lambda u: {"status": "ok", "data": {"url": u, "title": "page", "published": None, "text": "evidence"}, "limitations": ["Текст страницы сокращен."]})
+    researcher = WebResearcher(None, EventLog(tmp_path / "events.jsonl"))
+    finish = {"action": "finish", "result": json.dumps({"facts": [{"description": "fact", "source_ids": ["source-1"], "relation": "context"}], "unconfirmed": []})}
+    researcher.chain = FakeChain([action("search", query="energy"), *(action("read_page", url=u) for u in urls), finish])
+    result = researcher.run(Task(executor="web_researcher", description="test", expected_result="test"))
+    assert result.status == "ok"
+    assert result.data["warnings"] == ["Текст страницы сокращен."]
+
+
+def test_search_fallback_on_timeout_or_empty(monkeypatch):
+    import ddgs
+    import config
+    class FakeDDGS:
+        def __init__(self, timeout): pass
+        def text(self, query, max_results, backend):
+            if backend == "yahoo": raise TimeoutError()
+            if backend == "brave": return []
+            return [{"href": "https://example.org/article", "title": "Article", "body": "Snippet"}]
+    monkeypatch.setattr(ddgs, "DDGS", FakeDDGS)
+    monkeypatch.setattr(config, "DDGS_BACKENDS", ("yahoo", "brave", "duckduckgo"))
+    result = web.search_ddgs("energy")
+    assert result["status"] == "ok"
+    assert result["data"][0]["url"] == "https://example.org/article"
+    assert [a["status"] for a in result["attempts"]] == ["error", "empty", "ok"]
+
+
+def test_read_page_reports_http_status(monkeypatch):
+    monkeypatch.setattr(web, "_fetch", lambda url: (403, {}, b""))
+    result = web.read_page("https://example.org/a")
+    assert result["status"] == "error"
+    assert "HTTP 403" in result["limitations"][0]

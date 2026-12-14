@@ -74,6 +74,7 @@ class ResearchFact(BaseModel):
 
 
 class ResearchData(BaseModel):
+    warnings: list[str] = Field(default_factory=list)
     facts: list[ResearchFact] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
     unconfirmed: list[str] = Field(default_factory=list)

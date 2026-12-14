@@ -36,6 +36,12 @@ class Coordinator(BaseAgent):
             compact.append({**step, "observation": observation})
         return compact
 
+    def finalize(self, result, task):
+        # Фактические утверждения выводятся из результатов субагентов без пересказа координатором.
+        if isinstance(result.data, str):
+            result.data = "Результаты анализа и исследования приведены ниже."
+        return result
+
     def session_tools(self, task, session_id):
         state = {"analysis": None}
         return {name: (Task, self._tool_for(name, task, state)) for name in self.children}

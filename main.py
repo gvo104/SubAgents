@@ -1,4 +1,5 @@
 import sys
+import json
 from datetime import datetime
 from uuid import uuid4
 
@@ -11,6 +12,37 @@ from agent.llm import create_chat_model
 from agent.models import Task
 
 
+def _format_number(value):
+    if value is None:
+        return "нет данных"
+    if isinstance(value, float):
+        return f"{value:.3f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def print_calculation(calculation):
+    name = calculation.get("description", "")
+    value = calculation.get("value")
+    print(f"Расчет [{calculation.get('id')}]: {name}")
+    if name == "overview" and isinstance(value, dict):
+        print(f"  Строк: {value.get('rows')}; столбцов: {value.get('column_count')}; дубликатов: {value.get('duplicate_rows')}")
+        columns = value.get("columns") or {}
+        print("  Пропуски: " + ", ".join(f"{key}={item.get('missing')}" for key, item in columns.items()))
+        print(f"  Страны: {', '.join(value.get('countries') or [])}; годы: {(value.get('years') or {}).get('min')}–{(value.get('years') or {}).get('max')}")
+    elif name == "statistics" and isinstance(value, dict):
+        for column, metrics in value.items():
+            print(f"  {column}: n={metrics.get('count')}; среднее={_format_number(metrics.get('mean'))}; медиана={_format_number(metrics.get('median'))}; диапазон={_format_number(metrics.get('min'))}–{_format_number(metrics.get('max'))}; Q1={_format_number(metrics.get('q25'))}; Q3={_format_number(metrics.get('q75'))}")
+    elif name == "correlations" and isinstance(value, list):
+        for item in value:
+            print(f"  {item.get('x')} / {item.get('y')}: r={_format_number(item.get('pearson'))}; n={item.get('count')}" + (f"; {item['reason']}" if item.get('reason') else ""))
+    else:
+        records = value if isinstance(value, list) else [value]
+        for record in records[:10]:
+            print("  " + json.dumps(record, ensure_ascii=False))
+        if len(records) > 10:
+            print(f"  Показано 10 из {len(records)} записей; полный результат — в журнале.")
+
+
 def print_result(result, log_path):
     print(f"Статус: {result.status}\nПричина завершения: {result.stop_reason}")
     if isinstance(result.data, str) and result.data.strip():
@@ -18,16 +50,39 @@ def print_result(result, log_path):
     for step in result.observations:
         action = step.get("action") or {}
         observation = step.get("observation") or {}
-        if action.get("tool") != "data_analyst" or not isinstance(observation, dict):
+        if not isinstance(observation, dict):
             continue
         data = observation.get("data") or {}
         if not isinstance(data, dict):
             continue
-        print(f"Анализ: {observation.get('status')}; расчетов: {len(data.get('calculations', []))}")
-        for chart in data.get("charts", []):
-            print(f"График: {chart.get('title')} — {chart.get('path')}")
+        if action.get("tool") == "data_analyst":
+            print(f"Анализ: {observation.get('status')}; расчетов: {len(data.get('calculations', []))}")
+            for calculation in data.get("calculations", []):
+                print_calculation(calculation)
+            for chart in data.get("charts", []):
+                print(f"График: {chart.get('title')} — {chart.get('path')}")
+        elif action.get("tool") == "web_researcher":
+            print(f"Исследование: {observation.get('status')}")
+            sources = {source.get("id"): source for source in data.get("sources", [])}
+            if data.get("facts"):
+                print("Внешние сведения (сформулированы моделью, требуют проверки по источникам):")
+            for fact in data.get("facts", []):
+                print(f"- {fact.get('description', '')}")
+                if fact.get("relation"):
+                    print(f"  Связь с анализом: {fact['relation']}")
+                for source_id in fact.get("source_ids", []):
+                    source = sources.get(source_id)
+                    if source:
+                        date = f"; опубликовано: {source['published']}" if source.get("published") else ""
+                        print(f"  Источник [{source_id}]: {source.get('title')} — {source.get('url')}{date}")
+            for question in data.get("unconfirmed", []):
+                print(f"Не подтверждено: {question}")
+            for warning in data.get("warnings", []):
+                print(f"Примечание исследования: {warning}")
+        else:
+            continue
         for limit in observation.get("limitations", []):
-            print(f"Ограничение анализа: {limit}")
+            print(f"Ограничение {action['tool']}: {limit}")
     for item in result.limitations:
         print(f"Ограничение: {item}")
     print(f"Журнал: {log_path}")

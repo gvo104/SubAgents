@@ -134,7 +134,7 @@ def test_print_result_preserves_partial_charts(capsys):
     from agent.models import Result
     result = Result(status="error", stop_reason="planner_error", session_id="root", observations=[{
         "action": {"tool": "data_analyst"}, "observation": {"status": "partial", "data": {
-            "calculations": [{"value": "do not dump"}], "charts": [{"title": "График", "path": "charts/a.png"}]}, "limitations": []}}])
+            "calculations": [], "charts": [{"title": "График", "path": "charts/a.png"}]}, "limitations": []}}])
     print_result(result, "events.jsonl")
     output = capsys.readouterr().out
     assert "charts/a.png" in output
@@ -160,7 +160,7 @@ def test_finish_after_tool_limit(tmp_path):
     coordinator.children["data_analyst"].run = lambda *a, **k: Result(status="ok", stop_reason="finish", session_id="child")
     result = coordinator.run(task())
     assert result.stop_reason == "finish"
-    assert result.data == "итог"
+    assert result.data == "Результаты анализа и исследования приведены ниже."
     assert "tool_limit" in coordinator.chain.inputs[1]["history"]
 
 
@@ -205,3 +205,27 @@ def test_partial_subagent_does_not_make_coordinator_complete(tmp_path):
     result = coordinator.run(task())
     assert result.status == "partial"
     assert "web_researcher: partial" in result.limitations
+
+
+def test_print_research_facts_and_citations_without_coordinator_rewrite(capsys):
+    from main import print_result
+    from agent.models import Result
+    result = Result(status="ok", stop_reason="finish", session_id="root", data="готово", observations=[{
+        "action": {"tool": "web_researcher"}, "observation": {"status": "ok", "data": {
+            "facts": [{"description": "16 реакторов", "source_ids": ["source-1"], "relation": "гипотеза"}],
+            "sources": [{"id": "source-1", "title": "Источник", "url": "https://example.org", "published": None}],
+            "warnings": ["Текст страницы сокращен."], "unconfirmed": []}, "limitations": []}}])
+    print_result(result, "events.jsonl")
+    output = capsys.readouterr().out
+    assert "16 реакторов" in output
+    assert "https://example.org" in output
+    assert "Текст страницы сокращен." in output
+    assert "требуют проверки" in output
+
+
+def test_calculations_print_compactly(capsys):
+    from main import print_calculation
+    print_calculation({"id": "c1", "description": "correlations", "value": [{"x": "coal", "y": "gas", "count": 42, "pearson": 0.802489, "reason": None}]})
+    output = capsys.readouterr().out
+    assert "coal / gas: r=0.802; n=42" in output
+    assert '"pearson"' not in output

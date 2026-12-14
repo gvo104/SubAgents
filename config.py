@@ -14,7 +14,7 @@ LLM_TIMEOUT_SECONDS = 120
 AGENT_LIMITS = {
     "coordinator": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
     "data_analyst": {"max_steps": 14, "max_tool_calls": 10, "max_attempts": 3},
-    "web_researcher": {"max_steps": 16, "max_tool_calls": 12, "max_attempts": 6},
+    "web_researcher": {"max_steps": 22, "max_tool_calls": 18, "max_attempts": 8},
 }
 
 # Метаданные привязаны к конкретным локальным файлам, а не к произвольному CSV.
@@ -31,8 +31,8 @@ DATASET_METADATA = {
 MAX_INVALID_MODEL_RESPONSES = 2
 MAX_IDENTICAL_INVALID_ACTIONS = 2
 
-WEB_SEARCH_PROVIDER = "ddgs"
-DDGS_BACKEND = "yahoo"
+WEB_SEARCH_PROVIDER = "sandbase"
+DDGS_BACKENDS = ("yahoo", "brave", "duckduckgo")
 DDGS_TIMEOUT_SECONDS = 12
 SANDBASE_SEARCH_URL = "https://api.sandbase.ai/v1/api/brave/web"
 WEB_TIMEOUT_SECONDS = 15

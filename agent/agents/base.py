@@ -92,7 +92,7 @@ class BaseAgent:
             context_history = self.model_history(history)
             exhausted = [name for name, count in attempts.items() if count >= self.max_attempts]
             if exhausted:
-                context_history = [*context_history, {"observation": {"status": "attempt_limit", "message": "Лимит инструментов исчерпан: " + ", ".join(exhausted) + ". Не вызывай их повторно; используй доступные результаты и заверши работу."}}]
+                context_history = [*context_history, {"observation": {"status": "attempt_limit", "message": "Лимит инструментов исчерпан: " + ", ".join(exhausted) + ". Не вызывай их повторно; используй другие доступные инструменты или заверши работу с имеющимися результатами."}}]
             if calls >= self.max_tool_calls:
                 context_history = [*context_history, {"observation": {"status": "tool_limit", "message": "Лимит вызовов инструментов исчерпан. Заверши действие finish с имеющимися результатами."}}]
             try:
