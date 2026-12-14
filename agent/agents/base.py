@@ -39,9 +39,16 @@ class BaseAgent:
         self.chain = build_chain(model, self.prompt) if model is not None else None
         self.tools = {}
 
+    def session_tools(self, task, session_id):
+        return self.tools
+
+    def finalize(self, result, task):
+        return result
+
     def run(self, task: Task, parent_id: str | None = None) -> Result:
         session_id = str(uuid4())
         self.log.emit("session_start", session_id=session_id, parent_id=parent_id, agent=self.name, task=task.model_dump())
+        tools = self.session_tools(task, session_id)
         history, attempts, failures, successful_tools = [], {}, {}, set()
         calls = 0
         reason, status, data = "step_limit", "partial", None
@@ -63,9 +70,9 @@ class BaseAgent:
                 break
             name = action.tool
             try:
-                if name not in self.tools:
+                if name not in tools:
                     raise ValueError("Инструмент недоступен.")
-                schema, function = self.tools[name]
+                schema, function = tools[name]
                 args = schema.model_validate(action.arguments)
                 if attempts.get(name, 0) >= self.max_attempts:
                     raise RuntimeError("Исчерпан лимит попыток инструмента.")
@@ -74,7 +81,7 @@ class BaseAgent:
                 observation = function(args, session_id)
                 if isinstance(observation, Result):
                     observation = observation.model_dump(mode="json")
-                if isinstance(observation, dict) and observation.get("status") != "ok":
+                if isinstance(observation, dict) and observation.get("status") not in {"ok", "partial"}:
                     failures[name] = f"{name}: {observation.get('status', 'error')}"
                 else:
                     successful_tools.add(name)
@@ -98,5 +105,6 @@ class BaseAgent:
             status = "partial" if limitations else "ok"
         result = Result(status=status, data=data if data is not None else history,
                         observations=history, limitations=limitations, stop_reason=reason, session_id=session_id)
+        result = self.finalize(result, task)
         self.log.emit("session_end", session_id=session_id, parent_id=parent_id, result=result.model_dump(mode="json"))
         return result

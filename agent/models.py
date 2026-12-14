@@ -48,6 +48,8 @@ class Chart(BaseModel):
     path: str
     title: str
     description: str
+    type: str = ""
+    parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class AnalysisData(BaseModel):

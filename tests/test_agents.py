@@ -44,7 +44,7 @@ def test_delegation_context_and_limitations(tmp_path):
     assert len(starts) == 2
     assert starts[1]["parent_id"] == starts[0]["session_id"]
     assert starts[1]["session_id"] != starts[0]["session_id"]
-    assert "not_implemented" in coordinator.chain.inputs[1]["history"]
+    assert "planner_error" in coordinator.chain.inputs[1]["history"]
     coordinator.chain = FakeChain([{"action": "finish", "result": "готово"}])
     coordinator.run(task())
     assert coordinator.chain.inputs[0]["history"] == "[]"
@@ -64,7 +64,7 @@ def test_invalid_arguments_and_tool_limit(tmp_path):
     result = coordinator.run(task())
     assert result.stop_reason == "tool_limit"
     assert result.data[0]["observation"]["status"] == "error"
-    assert result.data[1]["observation"]["status"] == "not_implemented"
+    assert result.data[1]["observation"]["status"] == "error"
 
 
 def test_mismatched_executor_is_rejected(tmp_path):
