@@ -70,13 +70,15 @@ class DataAnalyst(BaseAgent):
         calculations, charts, limitations = [], [], list(result.limitations)
         overview_found = False
         for i, step in enumerate(result.observations, 1):
+            if not step.get("action"):
+                continue
             name = step["action"]["tool"]
             obs = step["observation"]
             if not isinstance(obs, dict):
                 continue
-            limitations.extend(obs.get("limitations", []))
             if obs.get("status") not in {"ok", "partial"}:
                 continue
+            limitations.extend(obs.get("limitations", []))
             if name == "plot":
                 data = obs.get("data") or {}
                 if data.get("path") and Path(data["path"]).is_file():

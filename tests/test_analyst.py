@@ -69,3 +69,41 @@ def test_analyst_partial_when_plots_missing(tmp_path):
     result = analyst.run(Task(executor="data_analyst", description="EDA", expected_result="Анализ", inputs={"csv_path": str(config.DATA_FILE)}))
     assert result.status == "partial"
     assert any("два графика" in x for x in result.limitations)
+
+
+def test_invalid_grouping_then_recovery(tmp_path):
+    log = EventLog(tmp_path / "events.jsonl")
+    analyst = DataAnalyst(None, log)
+    analyst.chain = FakeChain([action("grouped_statistics", columns=["electricity_generation"], group_by="iso_code"),
+                              action("grouped_statistics", columns=["electricity_generation"], group_by=["iso_code"]),
+                              {"action": "finish", "result": "готово"}])
+    result = analyst.run(Task(executor="data_analyst", description="EDA", expected_result="Анализ", inputs={"csv_path": str(config.DATA_FILE)}))
+    first = result.observations[0]["observation"]
+    assert first["details"][0]["field"] == "group_by"
+    assert first["details"][0]["type"] == "list_type"
+    assert result.observations[1]["observation"]["status"] == "ok"
+    assert not any("grouped_statistics: ValidationError" in x for x in result.limitations)
+    assert "group_by" in analyst.chain.inputs[1]["history"]
+
+
+def test_repeated_bad_arguments_stop(tmp_path):
+    analyst = DataAnalyst(None, EventLog(tmp_path / "events.jsonl"))
+    bad = action("grouped_statistics", columns=["year"], group_by="iso_code")
+    analyst.chain = FakeChain([bad, bad, bad])
+    result = analyst.run(Task(executor="data_analyst", description="EDA", expected_result="Анализ", inputs={"csv_path": str(config.DATA_FILE)}))
+    assert result.stop_reason == "repeated_invalid_action"
+    assert len(result.observations) == 2
+
+
+def test_model_response_recovery_and_exhaustion(tmp_path):
+    class RawChain:
+        def __init__(self, values): self.values = iter(values)
+        def invoke(self, inputs): return next(self.values)
+    analyst = DataAnalyst(None, EventLog(tmp_path / "events.jsonl"))
+    task = Task(executor="data_analyst", description="EDA", expected_result="Анализ", inputs={"csv_path": str(config.DATA_FILE)})
+    analyst.chain = RawChain(['not json', '{"action":"finish","result":"готово"}'])
+    result = analyst.run(task)
+    assert result.stop_reason == "finish"
+    assert result.observations[0]["observation"]["error"] == "invalid_model_response"
+    analyst.chain = RawChain(['not json', '{"action":"invalid"}'])
+    assert analyst.run(task).stop_reason == "planner_error"

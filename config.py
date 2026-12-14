@@ -12,7 +12,7 @@ LLM_MAX_TOKENS = 4000
 LLM_TIMEOUT_SECONDS = 120
 AGENT_LIMITS = {
     "coordinator": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
-    "data_analyst": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
+    "data_analyst": {"max_steps": 12, "max_tool_calls": 8, "max_attempts": 3},
     "web_researcher": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
 }
 
@@ -26,3 +26,6 @@ DATASET_METADATA = {
     DATA_FILE: OWID_METADATA,
     ROOT / "data/owid-energy-data.csv": OWID_METADATA,
 }
+
+MAX_INVALID_MODEL_RESPONSES = 2
+MAX_IDENTICAL_INVALID_ACTIONS = 2

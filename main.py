@@ -11,6 +11,28 @@ from agent.llm import create_chat_model
 from agent.models import Task
 
 
+def print_result(result, log_path):
+    print(f"Статус: {result.status}\nПричина завершения: {result.stop_reason}")
+    if isinstance(result.data, str) and result.data.strip():
+        print(f"Результат: {result.data}")
+    for step in result.observations:
+        action = step.get("action") or {}
+        observation = step.get("observation") or {}
+        if action.get("tool") != "data_analyst" or not isinstance(observation, dict):
+            continue
+        data = observation.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        print(f"Анализ: {observation.get('status')}; расчетов: {len(data.get('calculations', []))}")
+        for chart in data.get("charts", []):
+            print(f"График: {chart.get('title')} — {chart.get('path')}")
+        for limit in observation.get("limitations", []):
+            print(f"Ограничение анализа: {limit}")
+    for item in result.limitations:
+        print(f"Ограничение: {item}")
+    print(f"Журнал: {log_path}")
+
+
 def main():
     try:
         if not config.DATA_FILE.is_file():
@@ -24,9 +46,7 @@ def main():
         coordinator = Coordinator(model, log, DataAnalyst(model, log), WebResearcher(model, log))
         result = coordinator.run(Task(executor="coordinator", description=question,
                                       expected_result="Аналитический отчет", inputs={"csv_path": str(config.DATA_FILE)}))
-        print(f"Статус: {result.status}\nРезультат: {result.data}\nЖурнал: {log.path}")
-        for item in result.limitations:
-            print(f"Ограничение: {item}")
+        print_result(result, log.path)
         return 0 if result.status == "ok" else 1
     except (ValueError, OSError, EOFError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)

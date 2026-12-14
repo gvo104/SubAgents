@@ -127,3 +127,15 @@ def test_log_redacts_secret(tmp_path, monkeypatch):
     log = EventLog(tmp_path / "events.jsonl")
     log.emit("test", data="value secret-1234")
     assert "secret-1234" not in log.path.read_text()
+
+
+def test_print_result_preserves_partial_charts(capsys):
+    from main import print_result
+    from agent.models import Result
+    result = Result(status="error", stop_reason="planner_error", session_id="root", observations=[{
+        "action": {"tool": "data_analyst"}, "observation": {"status": "partial", "data": {
+            "calculations": [{"value": "do not dump"}], "charts": [{"title": "График", "path": "charts/a.png"}]}, "limitations": []}}])
+    print_result(result, "events.jsonl")
+    output = capsys.readouterr().out
+    assert "charts/a.png" in output
+    assert "do not dump" not in output

@@ -3,9 +3,15 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 import config
 from agent.llm import build_chain
 from agent.models import Action, Result, Task
+
+
+def validation_details(exc):
+    return [{"field": ".".join(map(str, e["loc"])) or "response", "type": e["type"], "message": e["msg"]} for e in exc.errors(include_input=False, include_url=False)][:8]
 
 
 class EventLog:
@@ -51,19 +57,35 @@ class BaseAgent:
         tools = self.session_tools(task, session_id)
         history, attempts, failures, successful_tools = [], {}, {}, set()
         calls = 0
+        invalid_responses = 0
+        invalid_actions = {}
         reason, status, data = "step_limit", "partial", None
         limitations = []
         for _ in range(self.max_steps):
             try:
                 raw = self.chain.invoke({"task": task.model_dump_json(), "history": json.dumps(history, ensure_ascii=False)})
+            except Exception as exc:
+                reason, status = "planner_error", "error"
+                limitations.append(f"Ошибка вызова модели: {type(exc).__name__}")
+                self.log.emit("model_error", session_id=session_id, error_type=type(exc).__name__)
+                break
+            try:
                 payload = raw.strip()
                 if payload.startswith("```") and payload.endswith("```"):
                     payload = payload.split("\n", 1)[1].rsplit("```", 1)[0].strip()
                 action = Action.model_validate_json(payload)
-            except Exception as exc:
-                reason, status = "planner_error", "error"
-                limitations.append(f"Ошибка планирования: {type(exc).__name__}")
-                break
+            except (ValidationError, ValueError, IndexError, AttributeError) as exc:
+                invalid_responses += 1
+                details = validation_details(exc) if isinstance(exc, ValidationError) else [{"field": "response", "type": type(exc).__name__, "message": "Некорректный формат ответа."}]
+                observation = {"status": "error", "error": "invalid_model_response", "details": details}
+                history.append({"action": None, "observation": observation})
+                self.log.emit("model_response_error", session_id=session_id, **observation)
+                if invalid_responses >= config.MAX_INVALID_MODEL_RESPONSES:
+                    reason, status = "planner_error", "error"
+                    limitations.append("Не удалось разобрать ответ модели после повторных попыток.")
+                    break
+                continue
+            invalid_responses = 0
             if action.action == "finish":
                 reason, data = "finish", action.result
                 self.log.emit("finish_action", session_id=session_id, result=data)
@@ -86,12 +108,22 @@ class BaseAgent:
                 else:
                     successful_tools.add(name)
                     failures.pop(name, None)
+            except ValidationError as exc:
+                details = validation_details(exc)
+                observation = {"status": "error", "error": "ValidationError", "details": details}
+                failures[name] = f"{name}: ValidationError"
+                signature = json.dumps({"tool": name, "arguments": action.arguments}, sort_keys=True, ensure_ascii=False)
+                invalid_actions[signature] = invalid_actions.get(signature, 0) + 1
             except Exception as exc:
                 observation = {"status": "error", "error": type(exc).__name__}
                 failures[name] = f"{name}: {type(exc).__name__}"
             step = {"action": action.model_dump(), "observation": observation}
             history.append(step)
             self.log.emit("tool_call", session_id=session_id, **step)
+            if isinstance(observation, dict) and observation.get("error") == "ValidationError" and invalid_actions[signature] >= config.MAX_IDENTICAL_INVALID_ACTIONS:
+                reason = "repeated_invalid_action"
+                limitations.append("Повторяется один и тот же неверный вызов инструмента.")
+                break
             if calls >= self.max_tool_calls:
                 reason = "tool_limit"
                 break
