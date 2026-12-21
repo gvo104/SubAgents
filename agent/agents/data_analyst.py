@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 from agent.agents.base import BaseAgent
 from agent.models import AnalysisData, Calculation, Chart
 from agent.tools import analysis
@@ -63,7 +64,23 @@ class DataAnalyst(BaseAgent):
                      "correlations": (StatisticsArgs, analysis.correlations)}
         tools = {name: (schema, lambda args, sid, fn=fn: fn(path, **args.model_dump()))
                  for name, (schema, fn) in functions.items()}
-        tools["plot"] = (PlotArgs, lambda args, sid: plot(path, charts, **args.model_dump()))
+        requirement = task.inputs.get("chart_requirement") or {}
+        limit = requirement.get("maximum", config.MAX_CHARTS)
+        if requirement.get("error") or not isinstance(limit, int) or not 1 <= limit <= config.MAX_CHARTS:
+            limit = config.MAX_CHARTS
+        budget = task.inputs.get("chart_budget", limit)
+        if isinstance(budget, int):
+            limit = min(limit, max(0, budget))
+        plotted = 0
+        def make_plot(args, sid):
+            nonlocal plotted
+            if plotted >= limit:
+                return {"status": "error", "data": None, "limitations": ["Достигнут верхний предел количества графиков."]}
+            result = plot(path, charts, **args.model_dump())
+            if result.get("status") in {"ok", "partial"}:
+                plotted += 1
+            return result
+        tools["plot"] = (PlotArgs, make_plot)
         return tools
 
     def finalize(self, result, task):
@@ -89,9 +106,10 @@ class DataAnalyst(BaseAgent):
                                                 value=obs.get("data")))
         if not overview_found:
             limitations.append("Отсутствует обзор данных.")
-        if not any(c.description != "overview" for c in calculations):
+        overview_only = task.inputs.get("mode") == "overview"
+        if not overview_only and not any(c.description != "overview" for c in calculations):
             limitations.append("Отсутствуют аналитические вычисления.")
-        if len({c.type for c in charts}) < 2:
+        if not overview_only and len({c.type for c in charts}) < 2:
             limitations.append("Не построены два графика разных типов.")
         text = result.data if isinstance(result.data, str) else ""
         result.data = AnalysisData(description=task.description, calculations=calculations, charts=charts,

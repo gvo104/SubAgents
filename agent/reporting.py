@@ -5,6 +5,7 @@ import io
 from PIL import Image
 import json
 from pathlib import Path
+from agent.chart_requirements import chart_requirement
 from urllib.parse import urlparse
 
 
@@ -63,6 +64,10 @@ def build_report(result, question, run_dir):
     sections.append('<h2>Данные и анализ</h2>')
     dataset_sources = []
     chart_types = set()
+    chart_paths = set()
+    requirement = chart_requirement(question)
+    if requirement["error"]:
+        limitations.append(requirement["error"])
     if not analyses:
         limitations.append('Результат анализа отсутствует.')
     for child in analyses:
@@ -70,7 +75,10 @@ def build_report(result, question, run_dir):
         limitations.extend(child.get('limitations', []))
         for calculation in data.get('calculations', []):
             name, value = calculation.get('description', ''), calculation.get('value')
-            sections.append(f'<h3>Расчет {_text(calculation.get("id"))}: {_text(name)}</h3>')
+            calc_id = calculation.get("id")
+            if len(analyses) > 1:
+                calc_id = f"{child.get('session_id', 'session')}:{calc_id}"
+            sections.append(f'<h3>Расчет {_text(calc_id)}: {_text(name)}</h3>')
             if name == 'overview' and isinstance(value, dict):
                 metadata = value.get('metadata') or {}
                 source_url = metadata.get('source')
@@ -87,12 +95,15 @@ def build_report(result, question, run_dir):
                 path = Path(chart['path']).resolve()
                 if not path.is_relative_to(run_dir) or path.suffix.lower() != '.png':
                     raise ValueError('Недопустимый путь к изображению')
+                if path in chart_paths:
+                    continue
                 blob = path.read_bytes()
                 with Image.open(io.BytesIO(blob)) as img:
                     if img.format != 'PNG':
                         raise ValueError('Неверный формат изображения')
                     img.verify()
                 image = base64.b64encode(blob).decode('ascii')
+                chart_paths.add(path)
                 chart_types.add(chart.get('type'))
                 sections.append(f'<figure><img alt="{_text(chart.get("title"))}" src="data:image/png;base64,{image}"><figcaption>{_text(chart.get("title"))}: {_text(chart.get("description"))}</figcaption></figure>')
             except (OSError, ValueError, KeyError):
@@ -128,6 +139,8 @@ def build_report(result, question, run_dir):
     if uncited:
         sections.append('<h3>Прочитанные страницы без сформированных фактов</h3><ul>' + ''.join(
             f'<li><a href="{_text(s["url"])}">{_text(s.get("title"))}</a></li>' for s in uncited) + '</ul>')
+    if not requirement['error'] and not requirement['minimum'] <= len(chart_paths) <= requirement['maximum']:
+        limitations.append(f"Количество графиков: получено {len(chart_paths)}, запрошено {requirement['minimum']}–{requirement['maximum']}.")
     if len(chart_types - {None, ''}) < 2:
         limitations.append('Менее двух встроенных графиков разных типов.')
     if len({s['url'] for s in source_list}) < 3:
@@ -135,7 +148,7 @@ def build_report(result, question, run_dir):
     sections.append('<h2>Выводы и дальнейшее исследование</h2><p>Интерпретации и причинные объяснения требуют проверки по приведенным источникам. Корреляция не доказывает причинность; сравнение по странам и годам может отражать структуру выборки и временные тренды.</p>')
     sections.append('<h2>Ограничения</h2><ul>' + ''.join(f'<li>{_text(x)}</li>' for x in dict.fromkeys(limitations)) + ('<li>Ограничения субагентами не указаны.</li>' if not limitations else '') + '</ul>')
     sections.append('<h2>Источники</h2><ul>' + ''.join(f'<li><a href="{_text(url)}">Набор данных OWID</a></li>' for url in dict.fromkeys(dataset_sources)) + ''.join(f'<li><a href="{_text(s["url"])}">{_text(s.get("title"))}</a></li>' for s in source_list) + '</ul>')
-    report_status = result.status if not any(x.startswith(('Не удалось встроить график:', 'Исключен факт без', 'Результат анализа отсутствует.', 'Результат веб-исследования отсутствует.', 'Менее двух встроенных', 'В отчете менее трех')) for x in limitations) else 'partial'
+    report_status = result.status if not any(x.startswith(('Не удалось встроить график:', 'Исключен факт без', 'Результат анализа отсутствует.', 'Результат веб-исследования отсутствует.', 'Менее двух встроенных', 'Количество графиков', 'Неоднозначное количество', 'Запрошенное количество', 'В отчете менее трех')) for x in limitations) else 'partial'
     document = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Аналитический отчет EDA</title><style>body{font:16px/1.5 sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;color:#20242a}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}td,th{border:1px solid #ccc;padding:.4em;text-align:left}img{max-width:100%}figure{margin:2em 0}a{overflow-wrap:anywhere}</style></head><body>' + ''.join(sections) + '</body></html>'
     return document.replace('__REPORT_STATUS__', _text(report_status)), list(dict.fromkeys(limitations))
 

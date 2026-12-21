@@ -1,0 +1,48 @@
+{
+  "created_utc": "2026-12-21T17:44:23.707926+00:00",
+  "question": "Проведи подробный EDA данных по Германии, Франции и Польше за 2010–2023 годы. Сначала выполни только краткий обзор структуры и качества данных, без графиков. Затем найди внешние источники об энергетике этих стран. Только после поиска проведи полный анализ: исследуй пропуски, распределения, средние значения, изменения во времени, взаимосвязи и корреляции показателей. Построй от 8 до 10 содержательных графиков разных типов: динамику показателей, сравнение средних по странам, распределения и диаграммы связей. Избегай повторяющихся графиков. При необходимости дополни поиск по обнаруженным закономерностям. Укажи ограничения данных и не делай причинных выводов только на основании корреляций.",
+  "input": {
+    "path": "/home/penguin/project/ITMO_3_sem/BYAM_course/SUBAGENTS/data/energy-deu-fra-pol-2010-2023.csv",
+    "sha256": "140924753e147dc8128601a48c15ff61e21647b588c03b7f273d2c0504337eb4",
+    "source": "https://github.com/owid/energy-data",
+    "downloaded_at": "2026-12-14"
+  },
+  "settings": {
+    "llm_provider": "routerai",
+    "model": "qwen/qwen3.8-27b",
+    "temperature": 0,
+    "max_tokens": 6000,
+    "timeout_seconds": 120,
+    "llm_retry_delays_seconds": [
+      1,
+      2
+    ],
+    "agent_limits": {
+      "coordinator": {
+        "max_steps": 12,
+        "max_tool_calls": 10,
+        "max_attempts": 5
+      },
+      "data_analyst": {
+        "max_steps": 34,
+        "max_tool_calls": 30,
+        "max_attempts": 3,
+        "tool_attempts": {
+          "plot": 20
+        }
+      },
+      "web_researcher": {
+        "max_steps": 22,
+        "max_tool_calls": 18,
+        "max_attempts": 8
+      }
+    },
+    "max_charts": 20,
+    "search_provider": "tavily",
+    "search_timeout_seconds": 30,
+    "page_timeout_seconds": 15,
+    "search_results": 5,
+    "search_max_consecutive_errors": 2,
+    "page_text_limit": 6000
+  }
+}
