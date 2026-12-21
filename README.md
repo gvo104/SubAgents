@@ -11,11 +11,18 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Заполните `.env`: для RouterAI — `router_ai_adress` и `router_ai_token`, для LiteLLM — `OPENAI_BASE_URL` и `OPENAI_API_KEY`, для поиска SandBase — `SEND_BASE_API_KEY`. Значения не публикуйте. В `config.py` задаются `LLM_PROVIDER`, ID модели и `WEB_SEARCH_PROVIDER`. Для поиска через ddgs ключ не требуется.
+Заполните `.env`: для RouterAI — `router_ai_adress` и `router_ai_token`, для LiteLLM — `OPENAI_BASE_URL` и `OPENAI_API_KEY`. Для поиска Tavily, выбранного по умолчанию, укажите `tavily_api_key`; для альтернативного поиска SandBase — `SEND_BASE_API_KEY`. Значения не публикуйте. В `config.py` задаются `LLM_PROVIDER`, ID модели и `WEB_SEARCH_PROVIDER`. Для поиска через ddgs ключ не требуется.
 
 ## Входные данные
 
-Источник — [Our World in Data Energy, legacy dataset](https://github.com/owid/energy-data). Данные не входят в репозиторий. Чтобы скачать полный CSV и codebook и подготовить срез:
+Источник — [Our World in Data Energy, legacy dataset](https://github.com/owid/energy-data). Данные не входят в репозиторий. Если используется отдельно приложенная папка `submission`, скопируйте входной CSV и codebook в корневую папку проекта `data/` (при необходимости сначала скопируйте `submission` из отдельного архива рядом с кодом):
+
+```bash
+mkdir -p data
+cp submission/data/energy-deu-fra-pol-2010-2023.csv submission/data/owid-energy-codebook.csv data/
+```
+
+Либо скачайте полный CSV и codebook и подготовьте срез:
 
 ```bash
 mkdir -p data
