@@ -1,3 +1,4 @@
+import config
 from agent.agents.base import BaseAgent
 from agent.models import Task
 
@@ -43,7 +44,7 @@ class Coordinator(BaseAgent):
         return result
 
     def session_tools(self, task, session_id):
-        state = {"analysis": None}
+        state = {"analysis": [], "research": [], "chart_paths": set()}
         return {name: (Task, self._tool_for(name, task, state)) for name in self.children}
 
     def _tool_for(self, name, parent_task, state):
@@ -51,11 +52,20 @@ class Coordinator(BaseAgent):
             if task.executor != name:
                 raise ValueError("Имя исполнителя не совпадает с инструментом.")
             if name == "data_analyst":
-                task = task.model_copy(update={"inputs": {**task.inputs, "csv_path": parent_task.inputs.get("csv_path")}})
-            elif state["analysis"] is not None:
-                task = task.model_copy(update={"inputs": {**task.inputs, "analysis": state["analysis"]}})
+                requirement = parent_task.inputs.get("chart_requirement") or {}
+                maximum = requirement.get("maximum", config.MAX_CHARTS)
+                if requirement.get("error") or not isinstance(maximum, int) or not 1 <= maximum <= config.MAX_CHARTS:
+                    maximum = config.MAX_CHARTS
+                budget = max(0, maximum - len(state["chart_paths"]))
+                task = task.model_copy(update={"inputs": {**task.inputs, "csv_path": parent_task.inputs.get("csv_path"), "chart_requirement": requirement, "chart_budget": budget, "research": state["research"]}})
+            elif state["analysis"]:
+                task = task.model_copy(update={"inputs": {**task.inputs, "analysis": state["analysis"][-1], "analysis_history": state["analysis"]}})
             result = self.children[name].run(task, parent_id=session_id)
             if name == "data_analyst" and result.status in {"ok", "partial"}:
-                state["analysis"] = analysis_context(result.data)
+                state["analysis"].append(analysis_context(result.data))
+                if isinstance(result.data, dict):
+                    state["chart_paths"].update(c["path"] for c in result.data.get("charts", []) if c.get("path"))
+            if name == "web_researcher" and result.status in {"ok", "partial"}:
+                state["research"].append(result.data)
             return result
         return delegate

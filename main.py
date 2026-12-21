@@ -11,6 +11,7 @@ from agent.agents.data_analyst import DataAnalyst
 from agent.agents.web_researcher import WebResearcher
 from agent.llm import create_chat_model
 from agent.models import Task
+from agent.chart_requirements import chart_requirement
 from agent.reporting import save_report
 from agent.recovery import recover_run
 from agent.run_metadata import save_run_metadata
@@ -110,9 +111,9 @@ def main():
         model = create_chat_model()
         coordinator = Coordinator(model, log, DataAnalyst(model, log), WebResearcher(model, log))
         result = coordinator.run(Task(executor="coordinator", description=question,
-                                      expected_result="Аналитический отчет", inputs={"csv_path": str(config.DATA_FILE)}))
+                                      expected_result="Аналитический отчет", inputs={"csv_path": str(config.DATA_FILE), "chart_requirement": chart_requirement(question)}))
         report_path, report_limits = save_report(result, question, log.path.parent)
-        structural_errors = [x for x in report_limits if x.startswith(("Не удалось встроить", "Исключен факт", "Результат анализа отсутствует.", "Результат веб-исследования отсутствует.", "Менее двух встроенных", "В отчете менее трех"))]
+        structural_errors = [x for x in report_limits if x.startswith(("Не удалось встроить", "Исключен факт", "Результат анализа отсутствует.", "Результат веб-исследования отсутствует.", "Менее двух встроенных", "Количество графиков", "Неоднозначное количество", "Запрошенное количество", "В отчете менее трех"))]
         if structural_errors and result.status == "ok":
             result.status = "partial"
             result.limitations.extend(x for x in structural_errors if x not in result.limitations)

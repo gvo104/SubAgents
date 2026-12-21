@@ -11,9 +11,11 @@ LLM_REASONING_EFFORT = "low"
 LLM_TEMPERATURE = 0
 LLM_MAX_TOKENS = 6000
 LLM_TIMEOUT_SECONDS = 120
+LLM_RETRY_DELAYS_SECONDS = (1, 2)
+MAX_CHARTS = 20
 AGENT_LIMITS = {
-    "coordinator": {"max_steps": 8, "max_tool_calls": 8, "max_attempts": 3},
-    "data_analyst": {"max_steps": 14, "max_tool_calls": 10, "max_attempts": 3},
+    "coordinator": {"max_steps": 12, "max_tool_calls": 10, "max_attempts": 5},
+    "data_analyst": {"max_steps": 34, "max_tool_calls": 30, "max_attempts": 3, "tool_attempts": {"plot": 20}},
     "web_researcher": {"max_steps": 22, "max_tool_calls": 18, "max_attempts": 8},
 }
 

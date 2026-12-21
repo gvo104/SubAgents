@@ -229,3 +229,77 @@ def test_calculations_print_compactly(capsys):
     output = capsys.readouterr().out
     assert "coal / gas: r=0.802; n=42" in output
     assert '"pearson"' not in output
+
+
+def test_model_retries_transient_http_error_without_leaking_body(tmp_path, monkeypatch):
+    import httpx
+    from openai import APIStatusError
+    monkeypatch.setattr(config, 'LLM_RETRY_DELAYS_SECONDS', (0, 0))
+    monkeypatch.setenv('TEST_API_KEY', 'secret-test-value')
+    coordinator, log = setup_coordinator(tmp_path, [])
+    coordinator.required_tools = frozenset()
+    request = httpx.Request('POST', 'https://example.test')
+    response = httpx.Response(503, request=request)
+    error = APIStatusError('secret-test-value hidden request content', response=response, body={'secret': 'secret-test-value'})
+    class RetryChain:
+        calls = 0
+        def invoke(self, inputs):
+            self.calls += 1
+            if self.calls == 1:
+                raise error
+            return '{"action":"finish","result":"готово"}'
+    coordinator.chain = RetryChain()
+    result = coordinator.run(task())
+    assert result.status == 'ok' and coordinator.chain.calls == 2
+    events = [json.loads(line) for line in log.path.read_text().splitlines()]
+    error_event = next(e for e in events if e['event'] == 'model_error')
+    assert error_event['http_status'] == 503 and error_event['will_retry'] is True
+    assert 'secret-test-value' not in log.path.read_text()
+    assert 'hidden request content' not in log.path.read_text()
+
+
+def test_model_does_not_retry_permanent_http_error_and_preserves_results(tmp_path, monkeypatch):
+    import httpx
+    from openai import APIStatusError
+    from agent.models import Result
+    monkeypatch.setattr(config, 'LLM_RETRY_DELAYS_SECONDS', (0, 0))
+    action = {"action": "tool", "tool": "data_analyst", "arguments": task("data_analyst").model_dump()}
+    coordinator, log = setup_coordinator(tmp_path, [])
+    coordinator.children['data_analyst'].run = lambda *a, **k: Result(status='ok', data={'calculations': [], 'charts': [{'path': 'chart.png'}]}, stop_reason='finish', session_id='child')
+    request = httpx.Request('POST', 'https://example.test')
+    error = APIStatusError('sensitive', response=httpx.Response(400, request=request), body=None)
+    class ErrorChain:
+        calls = 0
+        def invoke(self, inputs):
+            self.calls += 1
+            if self.calls == 1:
+                return json.dumps(action)
+            raise error
+    coordinator.chain = ErrorChain()
+    result = coordinator.run(task())
+    assert coordinator.chain.calls == 2 and result.status == 'error'
+    assert 'HTTP 400' in result.limitations[0]
+    assert result.observations[0]['observation']['data']['charts'][0]['path'] == 'chart.png'
+    event = next(json.loads(line) for line in log.path.read_text().splitlines() if '"event": "model_error"' in line)
+    assert event['http_status'] == 400 and not event['will_retry']
+    assert 'sensitive' not in log.path.read_text()
+
+
+def test_model_retry_limit_reports_final_status(tmp_path, monkeypatch):
+    import httpx
+    from openai import APIStatusError
+    monkeypatch.setattr(config, 'LLM_RETRY_DELAYS_SECONDS', (0, 0))
+    coordinator, log = setup_coordinator(tmp_path, [])
+    request = httpx.Request('POST', 'https://example.test')
+    error = APIStatusError('private response', response=httpx.Response(429, request=request), body=None)
+    class FailingChain:
+        calls = 0
+        def invoke(self, inputs):
+            self.calls += 1
+            raise error
+    coordinator.chain = FailingChain()
+    result = coordinator.run(task())
+    errors = [json.loads(line) for line in log.path.read_text().splitlines() if '"event": "model_error"' in line]
+    assert coordinator.chain.calls == 3 and result.status == 'error'
+    assert [event['will_retry'] for event in errors] == [True, True, False]
+    assert 'HTTP 429' in result.limitations[0] and 'private response' not in log.path.read_text()
