@@ -7,3 +7,4 @@ pandas==2.3.3
 matplotlib==3.10.8
 ddgs==9.16.1
 pillow==13.0.0
+tavily-python==0.8.5

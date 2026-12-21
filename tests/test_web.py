@@ -47,14 +47,14 @@ def test_read_html_redirect_pdf_and_failure(monkeypatch):
         if len(seen) == 1: return 302, {"Location": "/other"}, b""
         return 200, {"Content-Type": "text/html; charset=utf-8"}, b'<title>Title</title><meta property="article:published_time" content="2023-01-01"><p>Energy</p><script>hidden</script>'
     monkeypatch.setattr(web, "_fetch", fake)
-    result = web.read_page("https://example.org/a")
+    result = web.read_page_html("https://example.org/a")
     assert result["data"]["url"] == "https://example.org/other"
     assert result["data"]["published"] == "2023-01-01"
     assert "hidden" not in result["data"]["text"]
     monkeypatch.setattr(web, "_fetch", lambda url: (200, {"Content-Type": "application/pdf"}, b"pdf"))
-    assert web.read_page("https://example.org/a")["status"] == "error"
+    assert web.read_page_html("https://example.org/a")["status"] == "error"
     monkeypatch.setattr(web, "_fetch", lambda url: (403, {}, b""))
-    assert web.read_page("https://example.org/a")["status"] == "error"
+    assert web.read_page_html("https://example.org/a")["status"] == "error"
 
 
 def test_block_local_and_redirect_to_local(monkeypatch):
@@ -66,7 +66,7 @@ def test_block_local_and_redirect_to_local(monkeypatch):
         if url.endswith("/public"): return 302, {"Location": "http://127.0.0.1/"}, b""
         web._address(url)
     monkeypatch.setattr(web, "_fetch", redirect)
-    assert web.read_page("https://example.org/public")["status"] == "error"
+    assert web.read_page_html("https://example.org/public")["status"] == "error"
 
 
 class FakeChain:
@@ -212,7 +212,7 @@ def test_search_fallback_on_timeout_or_empty(monkeypatch):
 
 def test_read_page_reports_http_status(monkeypatch):
     monkeypatch.setattr(web, "_fetch", lambda url: (403, {}, b""))
-    result = web.read_page("https://example.org/a")
+    result = web.read_page_html("https://example.org/a")
     assert result["status"] == "error"
     assert "HTTP 403" in result["limitations"][0]
 
@@ -263,3 +263,29 @@ def test_consecutive_search_errors_limit_network_calls(tmp_path, monkeypatch):
     result = researcher.run(Task(executor='web_researcher', description='test', expected_result='test'))
     assert len(calls) == 2
     assert 'Поиск остановлен' in result.observations[2]['observation']['limitations'][0]
+
+
+def test_tavily_search_and_extract(monkeypatch):
+    import config
+    class Client:
+        def search(self, query, **kwargs):
+            assert kwargs['search_depth'] == 'basic'
+            return {'results': [{'title': 'Energy', 'url': 'https://example.org/a', 'content': 'snippet', 'published_date': '2023-01-01'}]}
+        def extract(self, url, **kwargs):
+            return {'results': [{'url': url, 'raw_content': 'Text of page'}], 'failed_results': []}
+    monkeypatch.setattr(web, '_tavily_client', Client)
+    monkeypatch.setattr(config, 'WEB_SEARCH_PROVIDER', 'tavily')
+    found = web.search('energy')
+    assert found['status'] == 'ok' and found['data'][0]['url'] == 'https://example.org/a'
+    page = web.read_page('https://example.org/a')
+    assert page['data']['text'] == 'Text of page'
+    assert web.read_page('http://127.0.0.1/')['status'] == 'error'
+
+
+def test_tavily_errors_do_not_expose_exception(monkeypatch):
+    class Client:
+        def search(self, *args, **kwargs): raise RuntimeError('secret token')
+        def extract(self, *args, **kwargs): return {'results': [], 'failed_results': [{'error': 'secret token'}]}
+    monkeypatch.setattr(web, '_tavily_client', Client)
+    assert 'secret token' not in str(web.search_tavily('query'))
+    assert web.read_page_tavily('https://example.org/a')['status'] == 'error'

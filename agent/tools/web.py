@@ -15,11 +15,64 @@ import config
 
 
 def search(query):
+    if config.WEB_SEARCH_PROVIDER == "tavily":
+        return search_tavily(query)
     if config.WEB_SEARCH_PROVIDER == "ddgs":
         return search_ddgs(query)
     if config.WEB_SEARCH_PROVIDER == "sandbase":
         return search_sandbase(query)
     return {"status": "error", "data": [], "limitations": ["Неизвестный поисковый сервис."]}
+
+
+def _tavily_client():
+    from tavily import TavilyClient
+    load_dotenv(config.ENV_FILE, override=False)
+    key = os.getenv("tavily_api_key", "").strip()
+    if not key:
+        raise ValueError("Не задан tavily_api_key.")
+    return TavilyClient(api_key=key)
+
+
+def search_tavily(query):
+    try:
+        response = _tavily_client().search(query, search_depth="basic", max_results=config.WEB_SEARCH_RESULTS,
+                                          timeout=config.WEB_SEARCH_TIMEOUT_SECONDS)
+        items = [{"title": r.get("title") or "", "url": r.get("url") or "",
+                  "snippet": r.get("content") or "", "published": r.get("published_date")}
+                 for r in response.get("results", []) if isinstance(r, dict)
+                 and urlsplit(r.get("url") or "").scheme in {"http", "https"}
+                 and urlsplit(r.get("url") or "").hostname]
+        return {"status": "ok" if items else "partial", "data": items,
+                "limitations": [] if items else ["Поиск не вернул веб-страниц."]}
+    except Exception as exc:
+        return {"status": "error", "data": [], "limitations": [f"Ошибка поиска Tavily: {type(exc).__name__}."]}
+
+
+def read_page_tavily(url):
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Недопустимый URL.")
+        if parsed.hostname.lower() == "localhost" or parsed.hostname.lower().endswith((".localhost", ".local")):
+            raise ValueError("Локальные адреса запрещены.")
+        try:
+            address = ipaddress.ip_address(parsed.hostname)
+        except ValueError:
+            address = None
+        if address is not None and not address.is_global:
+            raise ValueError("Адрес не является публичным.")
+        response = _tavily_client().extract(url, extract_depth="basic", format="text", timeout=config.WEB_SEARCH_TIMEOUT_SECONDS)
+        entries = response.get("results") or []
+        if not entries or not entries[0].get("raw_content"):
+            return {"status": "error", "data": None, "limitations": ["Tavily не извлек текст страницы."]}
+        item = entries[0]
+        text = item["raw_content"]
+        # Ссылка остается исходной найденной страницей: API не подтверждает цепочку редиректов.
+        return {"status": "ok", "data": {"url": url, "requested_url": url, "title": "",
+                "published": None, "text": text[:config.WEB_MAX_TEXT_CHARS]},
+                "limitations": ["Текст страницы сокращен."] if len(text) > config.WEB_MAX_TEXT_CHARS else []}
+    except Exception as exc:
+        return {"status": "error", "data": None, "limitations": [f"Ошибка чтения Tavily: {type(exc).__name__}."]}
 
 
 def search_ddgs(query):
@@ -165,6 +218,12 @@ class _HTML(HTMLParser):
 
 
 def read_page(url):
+    if config.WEB_SEARCH_PROVIDER == "tavily":
+        return read_page_tavily(url)
+    return read_page_html(url)
+
+
+def read_page_html(url):
     try:
         original = url
         for _ in range(config.WEB_MAX_REDIRECTS + 1):

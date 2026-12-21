@@ -42,7 +42,7 @@ class WebResearcher(BaseAgent):
         return history
 
     def session_tools(self, task, session_id):
-        found = set()
+        found = {}
         ids = {}
         errors = 0
 
@@ -53,7 +53,7 @@ class WebResearcher(BaseAgent):
             result = web.search(args.query)
             errors = errors + 1 if result.get("status") == "error" else 0
             for item in result.get("data", []):
-                found.add(urldefrag(item["url"])[0])
+                found[urldefrag(item["url"])[0]] = item
             return result
 
         def read(args, sid):
@@ -63,6 +63,8 @@ class WebResearcher(BaseAgent):
             result = web.read_page(url)
             if result.get("status") == "ok":
                 data = result["data"]
+                data["title"] = data.get("title") or found[url].get("title") or url
+                data["published"] = data.get("published") or found[url].get("published")
                 canonical = urldefrag(data["url"])[0]
                 ids.setdefault(canonical, f"source-{len(ids) + 1}")
                 data["id"] = ids[canonical]

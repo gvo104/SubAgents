@@ -31,7 +31,7 @@ DATASET_METADATA = {
 MAX_INVALID_MODEL_RESPONSES = 2
 MAX_IDENTICAL_INVALID_ACTIONS = 2
 
-WEB_SEARCH_PROVIDER = "sandbase"
+WEB_SEARCH_PROVIDER = "tavily"
 DDGS_BACKENDS = ("yahoo", "brave", "duckduckgo")
 DDGS_TIMEOUT_SECONDS = 12
 SANDBASE_SEARCH_URL = "https://api.sandbase.ai/v1/api/brave/web"
